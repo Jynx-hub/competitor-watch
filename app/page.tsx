@@ -87,6 +87,17 @@ type Identity = { name: string; domain: string | null };
 // A competitor chip in the form. Suggested chips come from /api/competitors.
 type Pick = Identity & { key: string; reason: string | null; suggested: boolean; selected: boolean };
 
+// One NDJSON line from /api/competitors. pending: Glasser is still checking, another line follows.
+type FindResult = {
+  company?: Identity;
+  competitors: Array<Identity & { reason: string | null }>;
+  confirmed?: number;
+  grounding?: "similar" | "search" | null;
+  glasser_usd?: string;
+  warning?: string | null;
+  pending?: boolean;
+};
+
 const MAX_COMPETITORS = 3;
 const DOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 
@@ -115,10 +126,18 @@ function addPick(picks: Pick[], entry: Identity, extra?: { reason: string | null
   return [...picks, { ...entry, key, reason: extra?.reason ?? null, suggested: extra?.suggested ?? false, selected }];
 }
 
-// Company logo from Google's favicon service, with a letter avatar when there is
-// no domain, the image fails, or Google answers with its 16px placeholder globe.
-function Logo({ name, domain, size = 20 }: { name: string; domain: string | null; size?: number }) {
+// A plain name still gets a logo: guess "<name>.com" (Google → google.com).
+// Long free text (a description standing in for the name) is not worth a guess.
+function guessDomain(name: string): string | null {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return slug && slug.length <= 30 ? `${slug}.com` : null;
+}
+
+// Company logo from Google's favicon service, with a letter avatar when no domain is
+// known or guessable, the image fails, or Google answers with its 16px placeholder globe.
+function Logo({ name, domain: known, size = 20 }: { name: string; domain: string | null; size?: number }) {
   const [failed, setFailed] = useState<string | null>(null);
+  const domain = known ?? guessDomain(name);
   if (!domain || failed === domain) {
     return (
       <span
@@ -569,32 +588,63 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ company: company.trim(), description: description.trim() }),
       });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !Array.isArray(data?.competitors)) {
+      if (!res.ok || !res.body) {
+        const data = await res.json().catch(() => null);
         setFormError(data?.error ?? `Could not find competitors (HTTP ${res.status}).`);
         return;
       }
-      const found = data.competitors as Array<Identity & { reason: string | null }>;
-      if (data.company?.name) setResolved({ input: inputKey, name: data.company.name, domain: data.company.domain ?? null });
-      // Keep what the user typed in by hand; replace the previous round of suggestions.
-      setPicks((prev) =>
-        found.reduce(
-          (acc, c) => addPick(acc, { name: c.name, domain: c.domain ?? null }, { reason: c.reason ?? null, suggested: true }),
-          prev.filter((p) => !p.suggested),
-        ),
-      );
-      setFindNote(
-        data.warning ??
-          `${found.length} suggestions${
-            data.grounding === "similar"
-              ? " from Glasser similar-company data"
-              : data.grounding === "search"
-                ? " from live Glasser search results"
-                : ""
-          }, ranked by gpt-4o-mini${
-            data.glasser_usd && data.glasser_usd !== "0.00" ? ` (Glasser $${data.glasser_usd})` : ""
-          }. Click a chip to include or skip it.`,
-      );
+      // NDJSON: the model's picks arrive first, then one line once Glasser has checked them.
+      let shown = false;
+      const apply = (data: FindResult) => {
+        if (!Array.isArray(data?.competitors)) return;
+        const found = data.competitors;
+        if (data.company?.name) setResolved({ input: inputKey, name: data.company.name, domain: data.company.domain ?? null });
+        if (!shown) {
+          shown = true;
+          // Keep what the user typed in by hand; replace the previous round of suggestions.
+          setPicks((prev) =>
+            found.reduce(
+              (acc, c) => addPick(acc, { name: c.name, domain: c.domain ?? null }, { reason: c.reason ?? null, suggested: true }),
+              prev.filter((p) => !p.suggested),
+            ),
+          );
+          setFinding(false);
+        } else {
+          // The follow-up only corrects domains; chips the user already toggled stay as they are.
+          setPicks((prev) =>
+            prev.map((p) => {
+              const hit = p.suggested ? found.find((c) => c.name === p.name) : undefined;
+              return hit ? { ...p, domain: hit.domain ?? null } : p;
+            }),
+          );
+        }
+        setFindNote(
+          data.pending
+            ? `${found.length} suggestions from gpt-4o-mini. Checking them against live Glasser data…`
+            : (data.warning ??
+                `${found.length} suggestions from gpt-4o-mini${
+                  data.confirmed
+                    ? `, ${data.confirmed} confirmed by ${
+                        data.grounding === "similar" ? "Glasser similar-company data" : "live Glasser search results"
+                      }`
+                    : ""
+                }${
+                  data.glasser_usd && data.glasser_usd !== "0.00" ? ` (Glasser $${data.glasser_usd})` : ""
+                }. Click a chip to include or skip it.`),
+        );
+      };
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value, { stream: !done });
+        const lines = buffer.split("\n");
+        buffer = done ? "" : (lines.pop() ?? "");
+        for (const l of lines) if (l.trim()) apply(JSON.parse(l) as FindResult);
+        if (done) break;
+      }
+      if (!shown) setFormError("Could not find competitors. Try again.");
     } catch {
       setFormError("Could not reach the server to find competitors. Try again.");
     } finally {

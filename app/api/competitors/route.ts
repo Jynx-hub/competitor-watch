@@ -18,13 +18,26 @@ import {
 export const maxDuration = 60;
 
 // Suggest 3-5 likely competitors from a company name/domain and/or a plain
-// description of the idea. Live Glasser data grounds the pick where it can:
+// description of the idea. Built for speed: gpt-4o-mini picks and ranks from a
+// short prompt while Glasser gathers live evidence in parallel:
 // - domain given: Company intelligence · competitors (similar businesses)
 // - otherwise:    Web research · search for "<idea> competitors alternatives"
-// gpt-4o-mini then picks and ranks, and fills in a domain for every name.
+// The model's picks are sent as soon as they exist (NDJSON line 1). Glasser gets
+// GLASSER_CAP_MS to confirm them and fix guessed domains (line 2); past that the
+// suggestions stand as model-only.
+
+const GLASSER_CAP_MS = 4_500;
+const LLM_TIMEOUT_MS = 12_000;
 
 type Evidence = { name: string | null; domain: string | null; note: string | null };
 type Suggestion = { name: string; domain: string | null; reason: string | null; inferred: boolean };
+type Grounding = {
+  evidence: Evidence[];
+  kind: "similar" | "search" | null;
+  provider: string | null;
+  micros: bigint;
+  warning: string | null;
+};
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
@@ -66,42 +79,65 @@ async function gatherEvidence(
   return { evidence, kind: "search", provider: r.provider, micros };
 }
 
-function buildMessages(
-  me: { name: string; domain: string | null } | null,
-  description: string,
-  evidence: Evidence[],
-  kind: "similar" | "search" | null,
-) {
-  const evidenceLabel =
-    kind === "similar"
-      ? "Live similar-company records for my domain (from Glasser)"
-      : kind === "search"
-        ? "Live Google results (from Glasser). These are pages about the space; the competitors are the companies they mention"
-        : "No live evidence available";
+// Glasser evidence, never slower than GLASSER_CAP_MS and never throwing.
+function ground(apiKey: string | undefined, domain: string | null, query: string): Promise<Grounding> {
+  const none = (warning: string): Grounding => ({ evidence: [], kind: null, provider: null, micros: BigInt(0), warning });
+  if (!apiKey) return Promise.resolve(none("GLASSER_API_KEY is not set, so suggestions come from the model alone."));
+  const live = gatherEvidence(apiKey, domain, query).then(
+    (g): Grounding => ({ ...g, kind: g.evidence.length ? g.kind : null, warning: null }),
+    (err) =>
+      none(
+        err instanceof WatchError
+          ? `${err.message} Suggestions below come from the model alone.`
+          : "Glasser could not be reached, so suggestions come from the model alone.",
+      ),
+  );
+  const cap = new Promise<Grounding>((resolve) =>
+    setTimeout(
+      () => resolve(none("Glasser took too long to answer, so suggestions come from the model alone.")),
+      GLASSER_CAP_MS,
+    ),
+  );
+  return Promise.race([live, cap]);
+}
+
+// Check the model's picks against the evidence: fix guessed domains, count the confirmed ones.
+function refine(picks: Suggestion[], g: Grounding): { competitors: Suggestion[]; confirmed: number } {
+  if (!g.kind) return { competitors: picks, confirmed: 0 };
+  // Domains Glasser reported directly, keyed by brand slug, to back-fill a name-only pick.
+  const knownDomains = new Map<string, string>();
+  if (g.kind === "similar") {
+    for (const e of g.evidence) {
+      if (!e.domain || NOT_COMPANY_SITE.test(e.domain)) continue;
+      knownDomains.set(slug(e.domain.split(".").slice(-2, -1)[0] ?? ""), e.domain);
+      if (e.name) knownDomains.set(slug(e.name), e.domain);
+    }
+  }
+  const domains = new Set(g.evidence.map((e) => e.domain).filter(Boolean));
+  const text = g.evidence.map((e) => `${e.name ?? ""} ${e.note ?? ""}`.toLowerCase()).join("\n");
+  let confirmed = 0;
+  const competitors = picks.map((p) => {
+    const known = knownDomains.get(slug(p.name));
+    if (known || (p.domain && domains.has(p.domain)) || text.includes(p.name.toLowerCase())) confirmed += 1;
+    return p.inferred && known ? { ...p, domain: known } : p;
+  });
+  return { competitors, confirmed };
+}
+
+function buildMessages(me: { name: string; domain: string | null } | null, description: string) {
   const user = [
-    `My company: ${me ? `${me.name}${me.domain ? ` (${me.domain})` : ""}` : "not named yet"}`,
-    `What we do: ${description || "not provided; infer it from the company and the evidence"}`,
-    "",
-    `${evidenceLabel}:`,
-    JSON.stringify(evidence.slice(0, 12)),
-    "",
-    'Return JSON exactly in this shape: {"company":{"name":string,"domain":string|null},"competitors":[{"name":string,"domain":string,"reason":string}]}',
-    "Rules:",
-    "- 5 competitors (never fewer than 3), ranked most direct competitor first.",
-    "- Only real, currently operating companies or products that sell to the same buyer. Never my own company. Never media, review sites, directories, marketplaces or agencies writing about the space.",
-    "- Prefer companies supported by the evidence. If the evidence is thin or off-target, use your own knowledge of the market.",
-    '- domain: the competitor\'s primary website as a bare domain such as "notion.so". No protocol, no path. Always give your best-known domain.',
-    '- name: the short brand name people use, such as "Coda", not the legal entity "Coda Project, Inc.".',
-    "- reason: at most 12 words on why they compete with me.",
-    "- company.name: my short brand name; if I only gave a description, a 2 to 4 word label for the idea. company.domain: my domain if given or well known, else null.",
-  ].join("\n");
+    me ? `Company: ${me.name}${me.domain ? ` (${me.domain})` : ""}` : "Company: not named yet",
+    description ? `What it does: ${description}` : null,
+    'Return JSON: {"company":{"name":string,"domain":string|null},"competitors":[{"name":string,"domain":string,"reason":string}]}',
+    "5 real, operating companies selling to the same buyer, most direct competitor first. Never the company itself, media, review sites, directories or agencies.",
+    'name: short brand name. domain: bare primary domain such as "notion.so". reason: at most 10 words.',
+    "company.name: its short brand name, or a 2 to 4 word label for the idea. company.domain: its domain if given or well known, else null.",
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   return [
-    {
-      role: "system",
-      content:
-        "You identify a company's most direct competitors for a go-to-market team. Be precise about company names and their real website domains. Respond with JSON only.",
-    },
+    { role: "system", content: "You name a company's most direct competitors for a go-to-market team. JSON only." },
     { role: "user", content: user },
   ];
 }
@@ -128,27 +164,9 @@ export async function POST(req: Request) {
     ? `${description} competitors alternatives`
     : `${me?.name ?? company} competitors alternatives`;
 
-  let evidence: Evidence[] = [];
-  let kind: "similar" | "search" | null = null;
-  let provider: string | null = null;
-  let micros = BigInt(0);
-  let warning: string | null = null;
-  if (glasserKey) {
-    try {
-      const g = await gatherEvidence(glasserKey, me?.domain ?? null, query);
-      evidence = g.evidence;
-      kind = g.evidence.length ? g.kind : null;
-      provider = g.provider;
-      micros = g.micros;
-    } catch (err) {
-      warning =
-        err instanceof WatchError
-          ? `${err.message} Suggestions below come from the model alone.`
-          : "Glasser could not be reached, so suggestions come from the model alone.";
-    }
-  } else {
-    warning = "GLASSER_API_KEY is not set, so suggestions come from the model alone.";
-  }
+  // Glasser runs alongside the model instead of in front of it.
+  const settled: { value: Grounding | null } = { value: null };
+  const grounding = ground(glasserKey, me?.domain ?? null, query).then((g) => (settled.value = g));
 
   let parsed: Row;
   try {
@@ -158,10 +176,11 @@ export async function POST(req: Request) {
       body: JSON.stringify({
         model: OPENAI_MODEL,
         temperature: 0.2,
+        max_tokens: 320,
         response_format: { type: "json_object" },
-        messages: buildMessages(me, description, evidence, kind),
+        messages: buildMessages(me, description),
       }),
-      signal: AbortSignal.timeout(40_000),
+      signal: AbortSignal.timeout(LLM_TIMEOUT_MS),
       cache: "no-store",
     });
     const data = await readJson(res);
@@ -175,20 +194,10 @@ export async function POST(req: Request) {
     return Response.json({ error: "Could not get competitor suggestions from the model. Try again." }, { status: 502 });
   }
 
-  // Domains Glasser reported directly, keyed by brand slug, to back-fill a name-only pick.
-  const knownDomains = new Map<string, string>();
-  if (kind === "similar") {
-    for (const e of evidence) {
-      if (!e.domain || NOT_COMPANY_SITE.test(e.domain)) continue;
-      knownDomains.set(slug(e.domain.split(".").slice(-2, -1)[0] ?? ""), e.domain);
-      if (e.name) knownDomains.set(slug(e.name), e.domain);
-    }
-  }
-
   const seen = new Set<string>();
   if (me?.domain) seen.add(me.domain);
   if (me) seen.add(slug(me.name));
-  const competitors: Suggestion[] = [];
+  const picks: Suggestion[] = [];
   for (const c of rows(parsed.competitors)) {
     let domain = cleanDomain(c.domain);
     const name =
@@ -197,19 +206,19 @@ export async function POST(req: Request) {
     if (!name) continue;
     let inferred = false;
     if (!domain) {
-      // The model gave only a name: use Glasser's domain for it, else guess <name>.com.
-      domain = knownDomains.get(slug(name)) ?? (slug(name) ? `${slug(name)}.com` : null);
+      // The model gave only a name: guess <name>.com until Glasser reports its real domain.
+      domain = slug(name) ? `${slug(name)}.com` : null;
       inferred = Boolean(domain);
     }
     const key = domain ?? slug(name);
     if (seen.has(key) || seen.has(slug(name))) continue;
     seen.add(key);
     seen.add(slug(name));
-    competitors.push({ name, domain, reason: clip(c.reason, 120), inferred });
-    if (competitors.length === 5) break;
+    picks.push({ name, domain, reason: clip(c.reason, 120), inferred });
+    if (picks.length === 5) break;
   }
 
-  if (competitors.length === 0) {
+  if (picks.length === 0) {
     return Response.json(
       { error: "No competitors could be identified. Add a sentence about what you do and try again." },
       { status: 502 },
@@ -217,15 +226,41 @@ export async function POST(req: Request) {
   }
 
   const resolved = (parsed.company ?? {}) as Row;
-  return Response.json({
-    company: {
-      name: me?.domain ? me.name : (clip(resolved.name, 60) ?? me?.name ?? description.slice(0, 60)),
-      domain: me?.domain ?? cleanDomain(resolved.domain),
+  // One NDJSON line. pending: Glasser is still checking and a second line follows.
+  const line = (g: Grounding | null) => {
+    const checked = g ? refine(picks, g) : { competitors: picks, confirmed: 0 };
+    return `${JSON.stringify({
+      company: {
+        name: me?.domain ? me.name : (clip(resolved.name, 60) ?? me?.name ?? description.slice(0, 60)),
+        domain: me?.domain ?? cleanDomain(resolved.domain),
+      },
+      competitors: checked.competitors,
+      confirmed: checked.confirmed,
+      grounding: g?.kind ?? null,
+      provider: g?.provider ?? null,
+      glasser_usd: fromMicros(g?.micros ?? BigInt(0)),
+      warning: g?.warning ?? null,
+      pending: !g,
+    })}\n`;
+  };
+
+  const encoder = new TextEncoder();
+  const first = line(settled.value);
+  const wait = settled.value ? null : grounding;
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(encoder.encode(first));
+        if (wait) controller.enqueue(encoder.encode(line(await wait)));
+        controller.close();
+      },
+    }),
+    {
+      headers: {
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-store, no-transform",
+        "X-Accel-Buffering": "no",
+      },
     },
-    competitors,
-    grounding: kind,
-    provider,
-    glasser_usd: fromMicros(micros),
-    warning,
-  });
+  );
 }
