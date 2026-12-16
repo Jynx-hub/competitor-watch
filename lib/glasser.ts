@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { brandLabel, parseIdentity, registrableDomain } from "./domain";
 
 // Glasser HTTP API (https://glasser.ai/docs/api-reference/overview):
 // base URL https://api.glasser.ai, `Authorization: Bearer <key>`, and an
@@ -28,8 +29,6 @@ export function rows(v: unknown): Row[] {
   return Array.isArray(v) ? (v.filter((r) => r && typeof r === "object") as Row[]) : [];
 }
 
-export const DOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
-
 export function hostOf(url: string): string | null {
   try {
     return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
@@ -39,40 +38,30 @@ export function hostOf(url: string): string | null {
 }
 
 export function parseTarget(raw: string, id: string): Target {
-  const input = raw.trim();
-  const bare = input
-    .replace(/^https?:\/\//i, "")
-    .replace(/[/?#].*$/, "")
-    .replace(/^www\./i, "")
-    .toLowerCase();
-  if (DOMAIN_RE.test(bare)) {
-    const labels = bare.split(".");
-    const sld = labels[labels.length - 2] ?? labels[0];
-    return { id, input, name: sld.charAt(0).toUpperCase() + sld.slice(1), domain: bare };
-  }
-  return { id, input, name: input, domain: null };
+  return { id, input: raw.trim(), ...parseIdentity(raw) };
 }
 
 // Hosts that describe a company but are never its own site.
 export const NOT_COMPANY_SITE =
-  /(^|\.)(linkedin|wikipedia|facebook|twitter|x|instagram|youtube|tiktok|crunchbase|github|g2|capterra|getapp|softwareadvice|trustradius|producthunt|glassdoor|indeed|bloomberg|reddit|medium|apple|google|trustpilot|pitchbook|zoominfo|yahoo|forbes|techcrunch|imdb|rottentomatoes|amazon|quora)\.[a-z.]+$/;
+  /(^|\.)((linkedin|wikipedia|facebook|twitter|instagram|youtube|tiktok|crunchbase|github|g2|capterra|getapp|softwareadvice|trustradius|producthunt|glassdoor|indeed|bloomberg|reddit|medium|apple|google|trustpilot|pitchbook|zoominfo|yahoo|forbes|techcrunch|imdb|rottentomatoes|amazon|quora)\.[a-z.]+|x\.com)$/;
 
-// Pick a company's own site out of search results. `guess` is a domain the model
-// proposed for the same name. Order: a guess the results confirm, a host whose
-// label is exactly the name, the unconfirmed guess, then a host containing the name.
+// Pick a company's own site out of search results, with whatever TLD it really uses
+// (perplexity.ai, linear.app, acme.co.uk). `guess` is a domain the model proposed for
+// the same name. Order: a guess the results confirm, a host whose brand label is
+// exactly the name, the unconfirmed guess, then a host containing the name.
 // Never "whatever ranked first": that is how a reviewer site became Confluence.
 export function resolveDomain(name: string, results: Array<{ url: string | null }>, guess: string | null = null): string | null {
   const slug = name.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const registrable = (h: string) => h.split(".").slice(-2).join(".");
+  const flat = (h: string) => h.replace(/[^a-z0-9]/g, "");
   const hosts = results
     .map((r) => (r.url ? hostOf(r.url) : null))
     .filter((h): h is string => Boolean(h) && !NOT_COMPANY_SITE.test(h as string))
-    .map(registrable);
-  if (guess && hosts.includes(registrable(guess))) return guess;
-  const exact = slug ? hosts.find((h) => h.split(".")[0].replace(/[^a-z0-9]/g, "") === slug) : undefined;
+    .map(registrableDomain);
+  if (guess && hosts.includes(registrableDomain(guess))) return guess;
+  const exact = slug ? hosts.find((h) => flat(brandLabel(h)) === slug || flat(h) === slug) : undefined;
   if (exact) return exact;
   if (guess) return guess;
-  return (slug ? hosts.find((h) => h.replace(/[^a-z0-9]/g, "").includes(slug)) : undefined) ?? null;
+  return (slug ? hosts.find((h) => flat(h).includes(slug)) : undefined) ?? null;
 }
 
 // Money from Glasser is an exact decimal string; sum in micro-USD, never floats.

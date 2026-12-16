@@ -6,6 +6,7 @@ import {
   clip,
   fromMicros,
   glasser,
+  hostOf,
   parseTarget,
   readJson,
   rows,
@@ -13,6 +14,7 @@ import {
   toMicros,
   type Row,
 } from "@/lib/glasser";
+import { brandLabel, registrableDomain } from "@/lib/domain";
 
 export const maxDuration = 60;
 
@@ -24,6 +26,8 @@ export const maxDuration = 60;
 // A model-only answer is started at the same moment so the form fills right away
 // (NDJSON line 1, pending) and so there is a fallback when Glasser fails, times out
 // (GLASSER_TIMEOUT_MS per call) or returns nothing. Line 2 is the Glasser-sourced list.
+// Domains keep whatever TLD the company really uses (.ai, .app, .co.uk): Glasser fills in
+// or corrects them, and a name with no known domain stays open. Nothing is guessed as .com.
 
 const GLASSER_TIMEOUT_MS = 4_500;
 const LLM_TIMEOUT_MS = 12_000;
@@ -75,7 +79,14 @@ async function sourceCandidates(apiKey: string | undefined, me: Me, query: strin
     out.micros += toMicros(search.value.charge);
     out.provider ??= search.value.provider;
     out.search = rows(search.value.output.results)
-      .map((x) => ({ name: clip(x.title, 110), domain: null, note: clip(x.snippet, 200) }))
+      .map((x) => {
+        const host = str(x.url) ? hostOf(str(x.url) as string) : null;
+        return {
+          name: clip(x.title, 110),
+          domain: host && !NOT_COMPANY_SITE.test(host) ? registrableDomain(host) : null,
+          note: clip(x.snippet, 200),
+        };
+      })
       .filter((c) => c.name || c.note);
   }
 
@@ -94,6 +105,19 @@ async function sourceCandidates(apiKey: string | undefined, me: Me, query: strin
   return out;
 }
 
+// Sites seen in Glasser's search results, keyed by brand slug. A search hit only counts
+// as a company's own site when the host itself is the brand.
+function searchDomains(sourced: Sourced | null): Map<string, string> {
+  const known = new Map<string, string>();
+  for (const c of sourced?.search ?? []) {
+    if (!c.domain) continue;
+    const brand = slug(brandLabel(c.domain));
+    if (!known.has(brand)) known.set(brand, c.domain);
+    if (!known.has(slug(c.domain))) known.set(slug(c.domain), c.domain);
+  }
+  return known;
+}
+
 // sourced: rank and dedupe Glasser's candidates. null: name competitors from the model's own knowledge.
 function buildMessages(me: Me, description: string, sourced: Sourced | null) {
   const company = [
@@ -101,8 +125,8 @@ function buildMessages(me: Me, description: string, sourced: Sourced | null) {
     description ? `What it does: ${description}` : null,
   ];
   const shape =
-    "name: short brand name. domain: bare primary domain such as \"notion.so\". reason: at most 10 words.\n" +
-    "company.name: its short brand name, or a 2 to 4 word label for the idea. company.domain: its domain if given or well known, else null.";
+    'name: short brand name. domain: the bare primary domain the company really uses, with its real TLD: "perplexity.ai", "notion.so", "linear.app", "cal.com", "monzo.co.uk". Many startups are not on .com. Never append .com to a name as a guess; use null when you do not know the domain. reason: at most 10 words.\n' +
+    "company.name: its short brand name, or a 2 to 4 word label for the idea. company.domain: its domain exactly as given (keep the TLD), or its real domain if well known, else null.";
   const rules =
     "Real, operating companies selling to the same buyer, most direct competitor first. Never the company itself, media, review sites, directories or agencies.";
 
@@ -117,14 +141,14 @@ function buildMessages(me: Me, description: string, sourced: Sourced | null) {
         sourced.search.length
           ? `Live Glasser search results:\n${sourced.search.map((c) => `- ${c.name ?? ""}: ${c.note ?? ""}`).join("\n")}`
           : null,
-        'Return JSON: {"company":{"name":string,"domain":string|null},"competitors":[{"i":number|null,"name":string,"domain":string,"reason":string}]}',
+        'Return JSON: {"company":{"name":string,"domain":string|null},"competitors":[{"i":number|null,"name":string,"domain":string|null,"reason":string}]}',
         `Rank and dedupe: pick the 5 best from the candidates and the companies named in the search results. ${rules}`,
         "i: the candidate number, or null for a company taken from the search results. Do not add companies that appear in neither.",
         shape,
       ]
     : [
         ...company,
-        'Return JSON: {"company":{"name":string,"domain":string|null},"competitors":[{"name":string,"domain":string,"reason":string}]}',
+        'Return JSON: {"company":{"name":string,"domain":string|null},"competitors":[{"name":string,"domain":string|null,"reason":string}]}',
         `5 companies. ${rules}`,
         shape,
       ];
@@ -167,8 +191,9 @@ function toPicks(parsed: Row, me: Me, sourced: Sourced | null): Suggestion[] {
   const byName = new Map<string, Candidate>();
   for (const c of sourced?.companies ?? []) {
     if (c.name) byName.set(slug(c.name), c);
-    if (c.domain) byName.set(slug(c.domain.split(".").slice(-2, -1)[0] ?? ""), c);
+    if (c.domain) byName.set(slug(brandLabel(c.domain)), c);
   }
+  const bySearch = searchDomains(sourced);
   const searchText = ` ${(sourced?.search ?? []).map((c) => `${c.name ?? ""} ${c.note ?? ""}`).join(" ").toLowerCase().replace(/[^a-z0-9.]+/g, " ")} `;
 
   const picks: Suggestion[] = [];
@@ -180,15 +205,17 @@ function toPicks(parsed: Row, me: Me, sourced: Sourced | null): Suggestion[] {
       (domain ? parseTarget(domain, "x").name : null);
     if (!name) continue;
     const known = listed ?? byName.get(slug(name));
-    // Glasser's own domain for the company beats the model's; with neither, guess <name>.com.
-    domain = known?.domain ?? domain ?? (slug(name) ? `${slug(name)}.com` : null);
+    // Glasser's own domain for the company beats the model's (and corrects its TLD); a search
+    // hit fills in a name-only pick. With neither, the domain stays open. Never force .com.
+    const found = domain ? undefined : bySearch.get(slug(name));
+    domain = known?.domain ?? domain ?? found ?? null;
     const key = domain ?? slug(name);
     if (seen.has(key) || seen.has(slug(name))) continue;
     seen.add(key);
     seen.add(slug(name));
     const words = name.toLowerCase().replace(/[^a-z0-9.]+/g, " ").trim();
     const fromGlasser = Boolean(
-      known || (domain && byDomain.has(domain)) || (words.length >= 3 && searchText.includes(` ${words} `)),
+      known || found || (domain && byDomain.has(domain)) || (words.length >= 3 && searchText.includes(` ${words} `)),
     );
     picks.push({ name, domain, reason: clip(c.reason, 120), source: fromGlasser ? "glasser" : "model" });
     if (picks.length === 5) break;
@@ -262,7 +289,8 @@ export async function POST(req: Request) {
     return `${JSON.stringify({
       company: {
         name: me?.domain ? me.name : (clip(resolved.name, 60) ?? me?.name ?? description.slice(0, 60)),
-        domain: me?.domain ?? cleanDomain(resolved.domain),
+        // As typed, else the site Glasser found for the name, else the model's answer.
+        domain: me?.domain ?? (me ? searchDomains(s).get(slug(me.name)) : undefined) ?? cleanDomain(resolved.domain),
       },
       competitors: a.picks,
       from_glasser: a.picks.filter((p) => p.source === "glasser").length,
