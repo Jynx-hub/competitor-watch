@@ -54,6 +54,101 @@ const HOW_IT_WORKS = [
   },
 ];
 
+// Landing-page comparison with a general chat assistant. Every row describes something this app does on each run.
+const COMPARISON = [
+  {
+    topic: "Where the facts come from",
+    chat: "Training data that stops at a cutoff date, or whatever a quick web search happens to turn up.",
+    watch: "Live, paid Glasser calls made the moment you click: news, open roles, Google results and ranked SEO keywords.",
+  },
+  {
+    topic: "How much it checks",
+    chat: "One thread at a time. What gets looked up depends on how the conversation goes.",
+    watch: "Four structured data sources for every competitor, pulled in parallel for up to three rivals.",
+  },
+  {
+    topic: "Can you verify it",
+    chat: "Confident answers that are hard to check, with sources only if you ask and they hold up.",
+    watch: "Every claim in the memo links to the page it came from, with the raw signals listed underneath.",
+  },
+  {
+    topic: "What it takes from you",
+    chat: "Prompt writing and follow-ups, and a different shape of answer each time you ask.",
+    watch: "One click. No prompt to write, and the same sources and memo format on every run.",
+  },
+  {
+    topic: "What you walk away with",
+    chat: "A chat transcript you still have to turn into a plan.",
+    watch: "A short memo that ends in numbered actions for this week, each tied to the signal behind it.",
+  },
+];
+
+type Identity = { name: string; domain: string | null };
+// A competitor chip in the form. Suggested chips come from /api/competitors.
+type Pick = Identity & { key: string; reason: string | null; suggested: boolean; selected: boolean };
+
+const MAX_COMPETITORS = 3;
+const DOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+
+// Mirrors parseTarget on the server: "https://www.rival.com/x" → Rival · rival.com.
+function parseEntry(raw: string): Identity {
+  const input = raw.trim();
+  const bare = input
+    .replace(/^https?:\/\//i, "")
+    .replace(/[/?#].*$/, "")
+    .replace(/^www\./i, "")
+    .toLowerCase();
+  if (DOMAIN_RE.test(bare)) {
+    const labels = bare.split(".");
+    const sld = labels[labels.length - 2] ?? labels[0];
+    return { name: sld.charAt(0).toUpperCase() + sld.slice(1), domain: bare };
+  }
+  return { name: input, domain: null };
+}
+
+const pickKey = (c: Identity) => (c.domain ?? c.name).toLowerCase();
+
+function addPick(picks: Pick[], entry: Identity, extra?: { reason: string | null; suggested: boolean }): Pick[] {
+  const key = pickKey(entry);
+  if (!entry.name || picks.some((p) => p.key === key)) return picks;
+  const selected = picks.filter((p) => p.selected).length < MAX_COMPETITORS;
+  return [...picks, { ...entry, key, reason: extra?.reason ?? null, suggested: extra?.suggested ?? false, selected }];
+}
+
+// Company logo from Google's favicon service, with a letter avatar when there is
+// no domain, the image fails, or Google answers with its 16px placeholder globe.
+function Logo({ name, domain, size = 20 }: { name: string; domain: string | null; size?: number }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!domain || failed === domain) {
+    return (
+      <span
+        aria-hidden
+        className="inline-flex shrink-0 select-none items-center justify-center rounded-md bg-ink font-mono font-semibold uppercase text-surface"
+        style={{ width: size, height: size, fontSize: Math.round(size * 0.42) }}
+      >
+        {name.trim().charAt(0) || "?"}
+      </span>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`}
+      alt=""
+      width={size}
+      height={size}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      className="shrink-0 rounded-md border border-line bg-surface object-contain"
+      style={{ width: size, height: size }}
+      onError={() => setFailed(domain)}
+      onLoad={(e) => {
+        if (e.currentTarget.naturalWidth <= 16) setFailed(domain);
+      }}
+    />
+  );
+}
+
 function Spinner({ className = "h-4 w-4 text-accent" }: { className?: string }) {
   return (
     <svg className={`${className} animate-spin`} viewBox="0 0 24 24" fill="none" aria-hidden>
@@ -342,7 +437,14 @@ function isActionHeading(heading: string) {
 
 export default function Home() {
   const [company, setCompany] = useState("");
-  const [inputs, setInputs] = useState(["", "", ""]);
+  const [description, setDescription] = useState("");
+  const [picks, setPicks] = useState<Pick[]>([]);
+  const [draft, setDraft] = useState("");
+  const [finding, setFinding] = useState(false);
+  const [findNote, setFindNote] = useState<string | null>(null);
+  // What /api/competitors resolved for the typed company, so a bare name still gets a logo.
+  const [resolved, setResolved] = useState<(Identity & { input: string }) | null>(null);
+  const [watched, setWatched] = useState<Identity | null>(null);
   const [running, setRunning] = useState(false);
   const [config, setConfig] = useState<{ glasser: boolean; openai: boolean } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -426,14 +528,95 @@ export default function Home() {
     }
   }
 
+  // The user's company as typed, upgraded with the domain the last "Find competitors" resolved.
+  const inputKey = `${company.trim()}|${description.trim()}`;
+  const typed = company.trim() ? parseEntry(company) : null;
+  const me: Identity | null = typed?.domain
+    ? typed
+    : resolved && resolved.input === inputKey
+      ? { name: typed?.name ?? resolved.name, domain: resolved.domain }
+      : (typed ?? (description.trim() ? { name: description.trim(), domain: null } : null));
+  const selectedCount = picks.filter((p) => p.selected).length;
+
+  function commitDraft() {
+    if (!draft.trim()) return;
+    setPicks((prev) => addPick(prev, parseEntry(draft)));
+    setDraft("");
+    setFormError(null);
+  }
+
+  function togglePick(key: string) {
+    const target = picks.find((p) => p.key === key);
+    if (!target) return;
+    if (!target.selected && selectedCount >= MAX_COMPETITORS) {
+      return setFormError(`A run watches up to ${MAX_COMPETITORS} competitors. Deselect one to swap it in.`);
+    }
+    setFormError(null);
+    setPicks((prev) => prev.map((p) => (p.key === key ? { ...p, selected: !p.selected } : p)));
+  }
+
+  async function findCompetitors() {
+    if (finding || running) return;
+    if (!company.trim() && !description.trim()) {
+      return setFormError("Enter your company, its domain, or a short description of the idea first.");
+    }
+    setFormError(null);
+    setFindNote(null);
+    setFinding(true);
+    try {
+      const res = await fetch("/api/competitors", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ company: company.trim(), description: description.trim() }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !Array.isArray(data?.competitors)) {
+        setFormError(data?.error ?? `Could not find competitors (HTTP ${res.status}).`);
+        return;
+      }
+      const found = data.competitors as Array<Identity & { reason: string | null }>;
+      if (data.company?.name) setResolved({ input: inputKey, name: data.company.name, domain: data.company.domain ?? null });
+      // Keep what the user typed in by hand; replace the previous round of suggestions.
+      setPicks((prev) =>
+        found.reduce(
+          (acc, c) => addPick(acc, { name: c.name, domain: c.domain ?? null }, { reason: c.reason ?? null, suggested: true }),
+          prev.filter((p) => !p.suggested),
+        ),
+      );
+      setFindNote(
+        data.warning ??
+          `${found.length} suggestions${
+            data.grounding === "similar"
+              ? " from Glasser similar-company data"
+              : data.grounding === "search"
+                ? " from live Glasser search results"
+                : ""
+          }, ranked by gpt-4o-mini${
+            data.glasser_usd && data.glasser_usd !== "0.00" ? ` (Glasser $${data.glasser_usd})` : ""
+          }. Click a chip to include or skip it.`,
+      );
+    } catch {
+      setFormError("Could not reach the server to find competitors. Try again.");
+    } finally {
+      setFinding(false);
+    }
+  }
+
   async function runWatch(e: React.FormEvent) {
     e.preventDefault();
     if (running) return;
-    const list = inputs.map((s) => s.trim()).filter(Boolean);
-    if (!company.trim()) return setFormError("Enter your company name or domain.");
-    if (list.length === 0) return setFormError("Add at least one competitor.");
+    // A name still sitting in the "add" box counts as entered.
+    const current = draft.trim() ? addPick(picks, parseEntry(draft)) : picks;
+    if (current !== picks) {
+      setPicks(current);
+      setDraft("");
+    }
+    const list = current.filter((p) => p.selected);
+    if (!me) return setFormError("Enter your company name, domain, or a short description.");
+    if (list.length === 0) return setFormError("Add at least one competitor, or click Find competitors.");
 
     setFormError(null);
+    setWatched(me);
     setRunning(true);
     setCompetitors([]);
     setMemo("");
@@ -447,7 +630,10 @@ export default function Home() {
       const res = await fetch("/api/watch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ company: company.trim(), competitors: list }),
+        body: JSON.stringify({
+          company: (company.trim() || me.name).slice(0, 120),
+          competitors: list.map((p) => ({ name: p.name, domain: p.domain })),
+        }),
       });
       if (!res.ok || !res.body) {
         const data = await res.json().catch(() => null);
@@ -626,52 +812,153 @@ export default function Home() {
             {!hasRun && (
               <div className="mb-6">
                 <h2 className="text-xl font-semibold tracking-tight text-ink">Start a watch</h2>
-                <p className="mt-1 text-sm text-slate-600">Domains give the best results.</p>
+                <p className="mt-1 text-sm text-slate-600">
+                  Domains give the best results. Not sure who to watch? Find competitors for you.
+                </p>
               </div>
             )}
-            <div
-              className={
-                hasRun ? "grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2.6fr)_auto] lg:items-end" : "space-y-6"
-              }
-            >
+            <div className={hasRun ? "grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)] lg:items-start" : "space-y-6"}>
               <div>
                 <label htmlFor="company" className={labelClass}>
                   Your company
                 </label>
+                <div className="relative">
+                  {me && company.trim() && (
+                    <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2">
+                      <Logo name={me.name} domain={me.domain} size={24} />
+                    </span>
+                  )}
+                  <input
+                    id="company"
+                    className={`${inputClass} ${me && company.trim() ? "pl-11" : ""}`}
+                    placeholder="Name or domain, e.g. acme.com"
+                    value={company}
+                    onChange={(e) => setCompany(e.target.value)}
+                    disabled={running}
+                    maxLength={120}
+                    autoComplete="off"
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="description" className={labelClass}>
+                  What you do <span className="font-normal text-slate-500">(or just the idea)</span>
+                </label>
                 <input
-                  id="company"
+                  id="description"
                   className={inputClass}
-                  placeholder="Name or domain, e.g. acme.com"
-                  value={company}
-                  onChange={(e) => setCompany(e.target.value)}
+                  placeholder="e.g. AI note-taking for teams"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
                   disabled={running}
-                  maxLength={120}
+                  maxLength={400}
                   autoComplete="off"
                 />
               </div>
               <div>
                 <span className={labelClass}>
-                  Competitors <span className="font-normal text-slate-500">(up to 3)</span>
+                  Competitors{" "}
+                  <span className="font-normal text-slate-500">
+                    ({selectedCount} of {MAX_COMPETITORS} selected)
+                  </span>
                 </span>
-                <div className={hasRun ? "grid gap-3 sm:grid-cols-3" : "grid gap-3"}>
-                  {inputs.map((value, i) => (
-                    <input
-                      key={i}
-                      aria-label={`Competitor ${i + 1}`}
-                      className={inputClass}
-                      placeholder={i === 0 ? "rival.com" : `Competitor ${i + 1} (optional)`}
-                      value={value}
-                      onChange={(e) => setInputs((prev) => prev.map((p, j) => (j === i ? e.target.value : p)))}
-                      disabled={running}
-                      maxLength={120}
-                      autoComplete="off"
-                    />
-                  ))}
+
+                {picks.length > 0 && (
+                  <ul className="mb-3 flex flex-wrap gap-2" aria-label="Competitors">
+                    {picks.map((p) => (
+                      <li
+                        key={p.key}
+                        className={`inline-flex max-w-full animate-rise items-center gap-0.5 rounded-full border p-1 text-sm transition-colors duration-150 ${
+                          p.selected
+                            ? "border-accent/40 bg-accent-soft text-ink"
+                            : "border-dashed border-slate-300 bg-surface text-slate-600 hover:border-slate-400"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={p.selected}
+                          onClick={() => togglePick(p.key)}
+                          disabled={running}
+                          title={p.reason ?? (p.selected ? "Included in the watch. Click to skip." : "Click to include in the watch.")}
+                          className={`inline-flex min-w-0 cursor-pointer items-center gap-2 rounded-full py-0.5 pl-1 pr-1.5 disabled:cursor-not-allowed ${focusRing}`}
+                        >
+                          <Logo name={p.name} domain={p.domain} size={22} />
+                          <span className="truncate font-medium">{p.name}</span>
+                          {p.domain && <span className="hidden truncate font-mono text-xs text-slate-500 sm:inline">{p.domain}</span>}
+                          <span
+                            aria-hidden
+                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                              p.selected ? "bg-accent text-surface" : "border border-slate-300 text-slate-500"
+                            }`}
+                          >
+                            {p.selected ? "✓" : "+"}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${p.name}`}
+                          onClick={() => setPicks((prev) => prev.filter((x) => x.key !== p.key))}
+                          disabled={running}
+                          className={`flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-500 transition-colors duration-150 hover:bg-line hover:text-ink disabled:cursor-not-allowed ${focusRing}`}
+                        >
+                          ×
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    aria-label="Add a competitor"
+                    className={`${inputClass} min-w-40 flex-1`}
+                    placeholder="Add one yourself: rival.com"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && draft.trim()) {
+                        e.preventDefault();
+                        commitDraft();
+                      }
+                    }}
+                    disabled={running}
+                    maxLength={120}
+                    autoComplete="off"
+                  />
+                  <button
+                    type="button"
+                    onClick={commitDraft}
+                    disabled={running || !draft.trim()}
+                    className={`inline-flex h-11 cursor-pointer items-center rounded-lg border border-line bg-surface px-4 text-sm font-medium text-ink transition-colors duration-150 hover:border-slate-400 hover:bg-canvas disabled:cursor-not-allowed disabled:text-slate-400 ${focusRing}`}
+                  >
+                    Add
+                  </button>
                 </div>
+                <button
+                  type="button"
+                  onClick={findCompetitors}
+                  disabled={running || finding || (!company.trim() && !description.trim())}
+                  className={`mt-3 inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-accent/30 bg-accent-soft px-4 text-sm font-semibold text-accent-deep transition-colors duration-150 hover:border-accent hover:bg-accent hover:text-surface disabled:cursor-not-allowed disabled:border-line disabled:bg-canvas disabled:text-slate-400 ${focusRing} ${
+                    hasRun ? "" : "w-full"
+                  }`}
+                >
+                  {finding ? (
+                    <Spinner className="h-4 w-4" />
+                  ) : (
+                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <circle cx="11" cy="11" r="7" />
+                      <path d="m20 20-3.6-3.6M11 8v6M8 11h6" />
+                    </svg>
+                  )}
+                  {finding ? "Finding competitors…" : "Find competitors for me"}
+                </button>
+                {findNote && <p className="mt-2 text-xs leading-relaxed text-slate-600">{findNote}</p>}
               </div>
+            </div>
+            <div className={`flex flex-wrap items-center gap-x-4 gap-y-3 ${hasRun ? "mt-4" : "mt-6"}`}>
               <button
                 type="submit"
-                disabled={running}
+                disabled={running || finding}
                 className={`inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-lg bg-accent px-6 text-base font-semibold text-surface shadow-card transition-colors duration-150 hover:bg-accent-deep active:bg-accent-deep disabled:cursor-not-allowed disabled:bg-slate-400 disabled:shadow-none ${focusRing} ${
                   hasRun ? "" : "w-full"
                 }`}
@@ -679,12 +966,13 @@ export default function Home() {
                 {running && <Spinner className="h-4 w-4 text-surface" />}
                 {running ? "Watching…" : hasRun ? "Run again" : "Run watch"}
               </button>
+              {!hasRun && (
+                <p className="text-sm leading-relaxed text-slate-600">
+                  Each run makes live, paid Glasser calls: 4 data sources per competitor. Finding competitors makes one
+                  or two.
+                </p>
+              )}
             </div>
-            {!hasRun && (
-              <p className="mt-4 text-sm leading-relaxed text-slate-600">
-                Each run makes live, paid Glasser calls: 4 data sources per competitor.
-              </p>
-            )}
             {formError && (
               <p role="alert" className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900">
                 {formError}
@@ -704,6 +992,60 @@ export default function Home() {
                 </li>
               ))}
             </ol>
+          </section>
+        )}
+
+        {!hasRun && (
+          <section aria-labelledby="why-heading" className="relative mt-16 border-t border-line pt-10">
+            <p className={sectionLabel}>Compared</p>
+            <h2 id="why-heading" className="mt-2 font-display text-4xl leading-tight tracking-tight text-ink sm:text-5xl">
+              Why not just ask Claude or ChatGPT?
+            </h2>
+            <p className="mt-3 max-w-2xl text-lg leading-relaxed text-slate-600">
+              A chat assistant is great for thinking out loud. Tracking competitors needs fresh data, the same checks
+              every week, and proof you can click.
+            </p>
+            <div className={`${cardClass} mt-8 overflow-hidden`}>
+              <div aria-hidden className="hidden border-b border-line md:grid md:grid-cols-[13rem_minmax(0,1fr)_minmax(0,1fr)]">
+                <span />
+                <span className="px-6 py-4 font-mono text-xs font-medium uppercase tracking-[0.12em] text-slate-500">
+                  Chat assistant
+                </span>
+                <span className="flex items-center gap-2 bg-accent-soft px-6 py-4 font-mono text-xs font-medium uppercase tracking-[0.12em] text-accent-deep">
+                  <span className="h-2 w-2 rounded-full bg-accent" />
+                  Competitor Watch
+                </span>
+              </div>
+              <ul className="divide-y divide-line">
+                {COMPARISON.map((row) => (
+                  <li key={row.topic} className="md:grid md:grid-cols-[13rem_minmax(0,1fr)_minmax(0,1fr)]">
+                    <h3 className="px-6 pt-5 text-base font-semibold tracking-tight text-ink md:py-5">{row.topic}</h3>
+                    <div className="flex gap-3 px-6 py-4 md:py-5">
+                      <svg className="mt-1 h-4 w-4 shrink-0 text-slate-400" viewBox="0 0 20 20" fill="none" aria-hidden>
+                        <path d="M5 10h10" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                      </svg>
+                      <p className="leading-relaxed text-slate-600">
+                        <span className="mb-1 block font-mono text-xs font-medium uppercase tracking-[0.12em] text-slate-500 md:hidden">
+                          Chat assistant
+                        </span>
+                        {row.chat}
+                      </p>
+                    </div>
+                    <div className="flex gap-3 bg-accent-soft px-6 py-4 md:py-5">
+                      <svg className="mt-1 h-4 w-4 shrink-0 text-accent" viewBox="0 0 20 20" fill="none" aria-hidden>
+                        <path d="m4.5 10.5 3.5 3.5 7.5-8" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                      <p className="leading-relaxed text-ink">
+                        <span className="mb-1 block font-mono text-xs font-medium uppercase tracking-[0.12em] text-accent-deep md:hidden">
+                          Competitor Watch
+                        </span>
+                        {row.watch}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
           </section>
         )}
 
@@ -756,12 +1098,7 @@ export default function Home() {
               {competitors.map((c) => (
                 <div key={c.id} className={`${cardClass} animate-rise p-4 sm:p-5`}>
                   <div className="mb-3 flex min-h-10 items-center gap-3">
-                    <span
-                      aria-hidden
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-ink font-mono text-sm font-semibold uppercase text-surface"
-                    >
-                      {c.name.trim().charAt(0) || "?"}
-                    </span>
+                    <Logo name={c.name} domain={c.domain} size={36} />
                     <div className="min-w-0">
                       <p className="truncate text-lg font-semibold leading-tight tracking-tight text-ink">{c.name}</p>
                       {c.domain && <p className="truncate font-mono text-xs text-slate-500">{c.domain}</p>}
@@ -831,6 +1168,13 @@ export default function Home() {
                 <h2 className="mt-2 font-display text-4xl leading-tight tracking-tight text-ink sm:text-5xl">
                   {parsedMemo.title ?? "What changed, and what to do about it"}
                 </h2>
+                {watched && (
+                  <p className="mt-3 flex min-w-0 items-center gap-2 text-sm text-slate-600">
+                    Written for
+                    <Logo name={watched.name} domain={watched.domain} size={22} />
+                    <span className="truncate font-semibold text-ink">{watched.name}</span>
+                  </p>
+                )}
               </div>
               <button
                 type="button"
@@ -868,12 +1212,7 @@ export default function Home() {
                       return (
                         <article key={i} className={`${cardClass} animate-rise p-6`}>
                           <header className="mb-5 flex min-h-14 items-center gap-3 border-b border-line pb-4">
-                            <span
-                              aria-hidden
-                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-ink font-mono text-sm font-semibold uppercase text-surface"
-                            >
-                              {sec.heading.trim().charAt(0) || "?"}
-                            </span>
+                            <Logo name={match?.name ?? sec.heading} domain={match?.domain ?? null} size={36} />
                             <div className="min-w-0">
                               <h3 className="truncate text-xl font-semibold leading-tight tracking-tight text-ink">
                                 {renderInline(sec.heading)}
@@ -951,7 +1290,8 @@ export default function Home() {
             <div className="mt-8 space-y-10">
               {competitors.map((c) => (
                 <div key={c.id}>
-                  <h3 className="mb-4 flex items-baseline gap-3 text-xl font-semibold tracking-tight text-ink">
+                  <h3 className="mb-4 flex items-center gap-3 text-xl font-semibold tracking-tight text-ink">
+                    <Logo name={c.name} domain={c.domain} size={28} />
                     {c.name}
                     {c.domain && <span className="font-mono text-xs font-normal text-slate-500">{c.domain}</span>}
                   </h3>
@@ -962,6 +1302,7 @@ export default function Home() {
                         <div key={s.key} className={`${cardClass} p-5`}>
                           <div className="mb-4 flex items-center justify-between gap-3">
                             <span className="flex items-center gap-2 text-base font-semibold text-ink">
+                              <Logo name={c.name} domain={c.domain} size={18} />
                               <span className="text-accent">
                                 <SourceGlyph sourceKey={s.key} />
                               </span>
