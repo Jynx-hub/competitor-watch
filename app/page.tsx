@@ -454,6 +454,23 @@ function isActionHeading(heading: string) {
   return /what to do|this week/i.test(heading);
 }
 
+// First point of a memo section as plain text, for the one-line summary on the Overview tab.
+function firstPoint(body: string): string | null {
+  for (const raw of body.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const text = line
+      .replace(/^([-*]|\d+[.)])\s+/, "")
+      .replace(/\s*\(\[[^\]]+\]\(https?:\/\/[^\s)]+\)\)/g, "")
+      .replace(/\[([^\]]+)\]\(https?:\/\/[^\s)]+\)/g, "$1")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/https?:\/\/[^\s)]+/g, "")
+      .trim();
+    if (text) return text;
+  }
+  return null;
+}
+
 export default function Home() {
   const [company, setCompany] = useState("");
   const [description, setDescription] = useState("");
@@ -474,6 +491,9 @@ export default function Home() {
   const [memoError, setMemoError] = useState<string | null>(null);
   const [spend, setSpend] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  // Results view: "overview" or a competitor id, plus which raw-signal cards are expanded.
+  const [tab, setTab] = useState("overview");
+  const [open, setOpen] = useState<Record<string, boolean>>({});
   const memoRef = useRef("");
 
   useEffect(() => {
@@ -675,6 +695,8 @@ export default function Home() {
     setMemoError(null);
     setSpend(null);
     setCopied(false);
+    setTab("overview");
+    setOpen({});
 
     try {
       const res = await fetch("/api/watch", {
@@ -766,7 +788,17 @@ export default function Home() {
     );
   };
 
+  const sectionsFor = (c: Competitor) => changeSections.filter((s) => findCompetitor(s.heading)?.id === c.id);
+  const unmatchedSections = changeSections.filter((s) => !findCompetitor(s.heading));
+  const signalCount = (c: Competitor) => sources.reduce((k, s) => k + (c.sources[s.key]?.signals.length ?? 0), 0);
+  const activeCompetitor = competitors.find((c) => c.id === tab) ?? null;
+
   const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+  const insetRing = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
+  const tabClass = (selected: boolean) =>
+    `inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-3 text-sm font-medium transition-colors duration-150 ${insetRing} ${
+      selected ? "bg-accent-soft text-accent-deep" : "text-slate-600 hover:bg-canvas hover:text-ink"
+    }`;
   const inputClass =
     "h-11 w-full rounded-lg border border-line bg-surface px-3 text-base text-ink placeholder:text-slate-500 outline-none transition-colors duration-150 hover:border-slate-400 focus:border-accent focus:ring-4 focus:ring-accent/15 disabled:cursor-not-allowed disabled:bg-canvas disabled:text-slate-500";
   const labelClass = "mb-2 block text-sm font-medium text-ink";
@@ -1208,7 +1240,7 @@ export default function Home() {
         )}
 
         {hasRun && (
-          <section ref={memoSectionRef} aria-label="Memo" className="mt-16 scroll-mt-6">
+          <section ref={memoSectionRef} aria-label="Results" className="mt-16 scroll-mt-6">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div className="min-w-0">
                 <p className={`${sectionLabel} flex items-center gap-2`}>
@@ -1246,169 +1278,293 @@ export default function Home() {
               </button>
             </div>
 
-            {memo ? (
-              <div className="mt-8 space-y-6">
-                {parsedMemo.intro && (
-                  <div className={`${cardClass} p-6`}>
-                    <Markdown text={parsedMemo.intro} />
-                  </div>
-                )}
-                {changeSections.length > 0 && (
-                  <div
-                    className={`grid gap-6 ${changeSections.length > 1 ? "md:grid-cols-2" : ""} ${changeSections.length > 2 ? "xl:grid-cols-3" : ""}`}
+            <div
+              role="tablist"
+              aria-label="Results by competitor"
+              className={`${cardClass} mt-8 flex gap-1 overflow-x-auto p-1`}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!activeCompetitor}
+                onClick={() => setTab("overview")}
+                className={tabClass(!activeCompetitor)}
+              >
+                <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M4 4h7v7H4zM13 4h7v4h-7zM13 12h7v8h-7zM4 15h7v5H4z" />
+                </svg>
+                Overview
+              </button>
+              {competitors.map((c) => {
+                const selected = activeCompetitor?.id === c.id;
+                const busy = running && sources.some((s) => !isSettled(c.sources[s.key]));
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setTab(c.id)}
+                    className={tabClass(selected)}
                   >
-                    {changeSections.map((sec, i) => {
-                      const match = findCompetitor(sec.heading);
-                      return (
-                        <article key={i} className={`${cardClass} animate-rise p-6`}>
-                          <header className="mb-5 flex min-h-14 items-center gap-3 border-b border-line pb-4">
-                            <Logo name={match?.name ?? sec.heading} domain={match?.domain ?? null} size={36} />
-                            <div className="min-w-0">
-                              <h3 className="truncate text-xl font-semibold leading-tight tracking-tight text-ink">
-                                {renderInline(sec.heading)}
-                              </h3>
-                              {match?.domain && <p className="truncate font-mono text-xs text-slate-500">{match.domain}</p>}
-                            </div>
+                    <Logo name={c.name} domain={c.domain} size={20} />
+                    <span className="max-w-40 truncate">{c.name}</span>
+                    {busy ? (
+                      <Spinner className="h-3.5 w-3.5 text-accent" />
+                    ) : (
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 font-mono text-xs tabular-nums ${
+                          selected ? "bg-surface text-accent-deep" : "bg-canvas text-slate-500"
+                        }`}
+                      >
+                        {signalCount(c)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div role="tabpanel" className="mt-6">
+              {activeCompetitor ? (
+                (() => {
+                  const c = activeCompetitor;
+                  const mine = sectionsFor(c);
+                  return (
+                    <div key={c.id} className="animate-rise space-y-6">
+                      <header className="flex items-center gap-3">
+                        <Logo name={c.name} domain={c.domain} size={40} />
+                        <div className="min-w-0">
+                          <h3 className="truncate text-2xl font-semibold leading-tight tracking-tight text-ink">{c.name}</h3>
+                          {c.domain && <p className="truncate font-mono text-xs text-slate-500">{c.domain}</p>}
+                        </div>
+                      </header>
+
+                      <article className={`${cardClass} p-5 sm:p-6`}>
+                        <h4 className={`${sectionLabel} mb-4`}>What changed</h4>
+                        {mine.some((sec) => sec.body) ? (
+                          <div className="space-y-4">
+                            {mine.map((sec, i) => (sec.body ? <Markdown key={i} text={sec.body} /> : null))}
+                          </div>
+                        ) : memoStatus === "error" ? (
+                          <p className="text-sm text-rose-700">{memoError}</p>
+                        ) : mine.length > 0 || memoStatus === "writing" ? (
+                          <div aria-hidden className="space-y-3">
+                            <div className="h-3 w-11/12 animate-pulse rounded bg-line" />
+                            <div className="h-3 w-4/5 animate-pulse rounded bg-line" />
+                            <div className="h-3 w-2/3 animate-pulse rounded bg-line" />
+                          </div>
+                        ) : (
+                          <p className="text-sm text-slate-600">
+                            {memo
+                              ? `The memo did not call out changes for ${c.name}.`
+                              : "The memo is written once every data source has reported."}
+                          </p>
+                        )}
+                      </article>
+
+                      <div>
+                        <h4 className={sectionLabel}>Raw signals from Glasser</h4>
+                        <p className="mt-1 text-sm text-slate-600">
+                          Everything the memo was written from, with a link to each source.
+                        </p>
+                        <div className="mt-4 grid items-start gap-4 md:grid-cols-2">
+                          {sources.map((s) => {
+                            const st = c.sources[s.key];
+                            const cardId = `${c.id}:${s.key}`;
+                            const isOpen = Boolean(open[cardId]);
+                            return (
+                              <div key={s.key} className={`${cardClass} overflow-hidden`}>
+                                <button
+                                  type="button"
+                                  aria-expanded={isOpen}
+                                  onClick={() => setOpen((prev) => ({ ...prev, [cardId]: !prev[cardId] }))}
+                                  className={`flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left transition-colors duration-150 hover:bg-canvas ${insetRing}`}
+                                >
+                                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-line bg-surface text-accent">
+                                    <SourceGlyph sourceKey={s.key} />
+                                  </span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block text-[15px] font-semibold text-ink">{s.label}</span>
+                                    <span className="block truncate font-mono text-xs text-slate-500">
+                                      {st.provider ? `${st.provider}${st.charge ? ` · $${st.charge}` : ""}` : s.via}
+                                    </span>
+                                  </span>
+                                  <StatusChip st={st} />
+                                  <svg
+                                    className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-150 ${isOpen ? "rotate-180" : ""}`}
+                                    viewBox="0 0 20 20"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    aria-hidden
+                                  >
+                                    <path d="m5 7.5 5 5 5-5" />
+                                  </svg>
+                                </button>
+                                {isOpen && (
+                                  <div className="border-t border-line px-4 py-4">
+                                    {st.status === "running" || st.status === "waiting" ? (
+                                      <p className="flex items-center gap-2 text-sm text-slate-600">
+                                        {st.status === "running" && <Spinner className="h-3.5 w-3.5 text-accent" />}
+                                        {st.status === "running" ? "Fetching live data…" : "Queued"}
+                                      </p>
+                                    ) : st.status === "error" ? (
+                                      <p className="text-sm text-rose-700">{st.error}</p>
+                                    ) : st.signals.length === 0 ? (
+                                      <p className="text-sm text-slate-600">Glasser returned no results for this source.</p>
+                                    ) : (
+                                      <ul className="divide-y divide-line">
+                                        {st.signals.map((sig, i) => {
+                                          const href = safeHref(sig.url);
+                                          return (
+                                            <li key={i} className="py-3 first:pt-0 last:pb-0">
+                                              {href ? (
+                                                <a
+                                                  href={href}
+                                                  target="_blank"
+                                                  rel="noopener noreferrer"
+                                                  className={`rounded text-[15px] font-medium leading-snug text-ink underline decoration-line decoration-2 underline-offset-4 transition-colors duration-150 hover:text-accent hover:decoration-accent ${focusRing}`}
+                                                >
+                                                  {sig.title}
+                                                </a>
+                                              ) : (
+                                                <span className="text-[15px] font-medium leading-snug text-ink">{sig.title}</span>
+                                              )}
+                                              <div className="mt-1 font-mono text-xs text-slate-500">
+                                                {[sig.meta, href ? hostLabel(href) : null].filter(Boolean).map((part, j) => (
+                                                  <Fragment key={j}>
+                                                    {j > 0 && " · "}
+                                                    {part}
+                                                  </Fragment>
+                                                ))}
+                                              </div>
+                                              {sig.snippet && <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{sig.snippet}</p>}
+                                            </li>
+                                          );
+                                        })}
+                                      </ul>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()
+              ) : (
+                <div className="space-y-6">
+                  {memoStatus === "error" && (
+                    <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+                      {memoError}
+                    </p>
+                  )}
+                  {memo ? (
+                    <>
+                      {parsedMemo.intro && (
+                        <div className={`${cardClass} p-6`}>
+                          <Markdown text={parsedMemo.intro} />
+                        </div>
+                      )}
+                      {actionSections.map((sec, i) => (
+                        <article
+                          key={i}
+                          className="animate-rise rounded-xl border border-amber-300 bg-amber-50 p-6 shadow-card sm:p-8"
+                        >
+                          <header className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2">
+                            <span aria-hidden className="flex h-10 w-10 items-center justify-center rounded-lg bg-amber-400 text-ink">
+                              <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z" />
+                              </svg>
+                            </span>
+                            <h3 className="font-display text-3xl leading-tight tracking-tight text-ink sm:text-4xl">
+                              {renderInline(sec.heading)}
+                            </h3>
                           </header>
                           {sec.body ? (
-                            <Markdown text={sec.body} />
+                            <Markdown text={sec.body} actions />
                           ) : (
                             <div aria-hidden className="space-y-3">
-                              <div className="h-3 w-11/12 animate-pulse rounded bg-line" />
-                              <div className="h-3 w-4/5 animate-pulse rounded bg-line" />
-                              <div className="h-3 w-2/3 animate-pulse rounded bg-line" />
+                              <div className="h-3 w-3/4 animate-pulse rounded bg-amber-200" />
+                              <div className="h-3 w-1/2 animate-pulse rounded bg-amber-200" />
                             </div>
                           )}
                         </article>
-                      );
-                    })}
+                      ))}
+                    </>
+                  ) : memoStatus === "error" ? null : (
+                    <div className={`${cardClass} p-6`}>
+                      <p className="flex items-center gap-2 text-base text-slate-600">
+                        {memoStatus === "writing" ? "Writing the memo…" : "The memo is written once every data source has reported."}
+                      </p>
+                      <div aria-hidden className="mt-5 space-y-3">
+                        <div className={`h-3 w-2/3 rounded bg-line ${running ? "animate-pulse" : ""}`} />
+                        <div className={`h-3 w-5/6 rounded bg-line ${running ? "animate-pulse" : ""}`} />
+                        <div className={`h-3 w-1/2 rounded bg-line ${running ? "animate-pulse" : ""}`} />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className={`${cardClass} overflow-hidden`}>
+                    <p className={`${sectionLabel} border-b border-line px-5 py-3`}>Competitors at a glance</p>
+                    <ul className="divide-y divide-line">
+                      {competitors.map((c) => {
+                        const summary = sectionsFor(c)
+                          .map((sec) => firstPoint(sec.body))
+                          .find(Boolean);
+                        const count = signalCount(c);
+                        return (
+                          <li key={c.id}>
+                            <button
+                              type="button"
+                              onClick={() => setTab(c.id)}
+                              className={`flex w-full cursor-pointer items-center gap-4 px-5 py-4 text-left transition-colors duration-150 hover:bg-canvas ${insetRing}`}
+                            >
+                              <Logo name={c.name} domain={c.domain} size={32} />
+                              <span className="min-w-0 flex-1">
+                                <span className="flex min-w-0 items-baseline gap-2">
+                                  <span className="truncate text-base font-semibold tracking-tight text-ink">{c.name}</span>
+                                  {c.domain && (
+                                    <span className="hidden truncate font-mono text-xs text-slate-500 sm:inline">{c.domain}</span>
+                                  )}
+                                </span>
+                                <span className="mt-0.5 line-clamp-2 text-sm leading-relaxed text-slate-600 sm:line-clamp-1">
+                                  {summary ??
+                                    (memoStatus === "done"
+                                      ? "No changes called out in the memo."
+                                      : memoStatus === "error"
+                                        ? "The memo could not be written. Open the tab for the raw signals."
+                                        : "Summary appears once the memo is written.")}
+                                </span>
+                              </span>
+                              <span className="shrink-0 whitespace-nowrap font-mono text-xs text-slate-500">
+                                {count} signal{count === 1 ? "" : "s"}
+                              </span>
+                              <svg className="h-4 w-4 shrink-0 text-slate-400" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                                <path d="m7.5 5 5 5-5 5" />
+                              </svg>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </div>
-                )}
-                {actionSections.map((sec, i) => (
-                  <article
-                    key={i}
-                    className="animate-rise rounded-xl border border-amber-300 bg-amber-50 p-6 shadow-card sm:p-8"
-                  >
-                    <header className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2">
-                      <span aria-hidden className="flex h-10 w-10 items-center justify-center rounded-lg bg-amber-400 text-ink">
-                        <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z" />
-                        </svg>
-                      </span>
-                      <h3 className="font-display text-3xl leading-tight tracking-tight text-ink sm:text-4xl">
+
+                  {unmatchedSections.map((sec, i) => (
+                    <article key={i} className={`${cardClass} animate-rise p-6`}>
+                      <h3 className="mb-4 border-b border-line pb-4 text-xl font-semibold leading-tight tracking-tight text-ink">
                         {renderInline(sec.heading)}
                       </h3>
-                    </header>
-                    {sec.body ? (
-                      <Markdown text={sec.body} actions />
-                    ) : (
-                      <div aria-hidden className="space-y-3">
-                        <div className="h-3 w-3/4 animate-pulse rounded bg-amber-200" />
-                        <div className="h-3 w-1/2 animate-pulse rounded bg-amber-200" />
-                      </div>
-                    )}
-                  </article>
-                ))}
-              </div>
-            ) : memoStatus === "error" ? null : (
-              <div className={`${cardClass} mt-8 p-6`}>
-                <p className="flex items-center gap-2 text-base text-slate-600">
-                  {memoStatus === "writing" ? "Writing the memo…" : "The memo is written once every data source has reported."}
-                </p>
-                <div aria-hidden className="mt-5 space-y-3">
-                  <div className={`h-3 w-2/3 rounded bg-line ${running ? "animate-pulse" : ""}`} />
-                  <div className={`h-3 w-5/6 rounded bg-line ${running ? "animate-pulse" : ""}`} />
-                  <div className={`h-3 w-1/2 rounded bg-line ${running ? "animate-pulse" : ""}`} />
+                      {sec.body && <Markdown text={sec.body} />}
+                    </article>
+                  ))}
                 </div>
-              </div>
-            )}
-            {memoStatus === "error" && (
-              <p role="alert" className="mt-8 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
-                {memoError}
-              </p>
-            )}
-          </section>
-        )}
-
-        {hasRun && (
-          <section aria-label="Raw signals" className="mt-16">
-            <p className={sectionLabel}>Evidence</p>
-            <h2 className="mt-2 font-display text-4xl leading-tight tracking-tight text-ink">Raw signals from Glasser</h2>
-            <p className="mt-2 max-w-2xl leading-relaxed text-slate-600">
-              Everything the memo was written from, with a link to each source.
-            </p>
-            <div className="mt-8 space-y-10">
-              {competitors.map((c) => (
-                <div key={c.id}>
-                  <h3 className="mb-4 flex items-center gap-3 text-xl font-semibold tracking-tight text-ink">
-                    <Logo name={c.name} domain={c.domain} size={28} />
-                    {c.name}
-                    {c.domain && <span className="font-mono text-xs font-normal text-slate-500">{c.domain}</span>}
-                  </h3>
-                  <div className="grid gap-4 md:grid-cols-2">
-                    {sources.map((s) => {
-                      const st = c.sources[s.key];
-                      return (
-                        <div key={s.key} className={`${cardClass} p-5`}>
-                          <div className="mb-4 flex items-center justify-between gap-3">
-                            <span className="flex items-center gap-2 text-base font-semibold text-ink">
-                              <Logo name={c.name} domain={c.domain} size={18} />
-                              <span className="text-accent">
-                                <SourceGlyph sourceKey={s.key} />
-                              </span>
-                              {s.label}
-                            </span>
-                            <span className="truncate font-mono text-xs text-slate-500">
-                              {st.provider ? `${st.provider}${st.charge ? ` · $${st.charge}` : ""}` : s.via}
-                            </span>
-                          </div>
-                          {st.status === "running" || st.status === "waiting" ? (
-                            <p className="flex items-center gap-2 text-sm text-slate-600">
-                              {st.status === "running" && <Spinner className="h-3.5 w-3.5 text-accent" />}
-                              {st.status === "running" ? "Fetching live data…" : "Queued"}
-                            </p>
-                          ) : st.status === "error" ? (
-                            <p className="text-sm text-rose-700">{st.error}</p>
-                          ) : st.signals.length === 0 ? (
-                            <p className="text-sm text-slate-600">Glasser returned no results for this source.</p>
-                          ) : (
-                            <ul className="divide-y divide-line">
-                              {st.signals.map((sig, i) => {
-                                const href = safeHref(sig.url);
-                                return (
-                                  <li key={i} className="py-3 first:pt-0 last:pb-0">
-                                    {href ? (
-                                      <a
-                                        href={href}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className={`rounded text-[15px] font-medium leading-snug text-ink underline decoration-line decoration-2 underline-offset-4 transition-colors duration-150 hover:text-accent hover:decoration-accent ${focusRing}`}
-                                      >
-                                        {sig.title}
-                                      </a>
-                                    ) : (
-                                      <span className="text-[15px] font-medium leading-snug text-ink">{sig.title}</span>
-                                    )}
-                                    <div className="mt-1 font-mono text-xs text-slate-500">
-                                      {[sig.meta, href ? hostLabel(href) : null].filter(Boolean).map((part, j) => (
-                                        <Fragment key={j}>
-                                          {j > 0 && " · "}
-                                          {part}
-                                        </Fragment>
-                                      ))}
-                                    </div>
-                                    {sig.snippet && <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{sig.snippet}</p>}
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
+              )}
             </div>
           </section>
         )}
