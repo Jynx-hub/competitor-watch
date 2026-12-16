@@ -45,8 +45,73 @@ function joinMeta(parts: Array<string | null | undefined>): string | null {
   return kept.length ? kept.join(" · ") : null;
 }
 
+// Never query a bare brand word: "Coda" alone is a film and "Confluence" a reviewer
+// site. With the domain known, the query is the name plus its domain.
+function queryFor(t: Target): string {
+  if (!t.domain) return t.name;
+  return t.name.toLowerCase() === t.domain ? t.domain : `${t.name} ${t.domain}`;
+}
+
+// A typed name with no domain: resolve the company's site before any source runs.
+// Glasser searches for the official site while gpt-4o-mini proposes a domain, knowing
+// whose competitor this is; resolveDomain prefers a proposal the live results confirm.
+async function resolveTarget(
+  apiKey: string,
+  openaiKey: string,
+  t: Target,
+  company: string,
+  addCharge: (c: string | null) => void,
+): Promise<string | null> {
+  const [results, guess] = await Promise.all([
+    glasser(
+      apiKey,
+      "web_research",
+      { action: "search", query: `${t.name} company official website`, limit: 6 },
+      { timeoutMs: 8_000 },
+    ).then(
+      (r) => {
+        addCharge(r.charge);
+        return rows(r.output.results).map((x) => ({ url: str(x.url) }));
+      },
+      () => [] as Array<{ url: string | null }>,
+    ),
+    fetch(OPENAI_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${openaiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: OPENAI_MODEL,
+        temperature: 0,
+        max_tokens: 30,
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "user",
+            content: `Primary website domain of the company or product "${t.name}", a competitor of ${company}. JSON: {"domain":"example.com"}, or {"domain":null} if unsure.`,
+          },
+        ],
+      }),
+      signal: AbortSignal.timeout(4_500),
+      cache: "no-store",
+    }).then(
+      async (res) => {
+        if (!res.ok) return null;
+        const data = await readJson(res);
+        try {
+          const content = str(((rows(data.choices)[0]?.message ?? {}) as Row).content) ?? "{}";
+          const d = str((JSON.parse(content) as Row).domain);
+          return d ? parseTarget(d, "x").domain : null;
+        } catch {
+          return null;
+        }
+      },
+      () => null,
+    ),
+  ]);
+  return resolveDomain(t.name, results, guess);
+}
+
 async function fetchSearch(apiKey: string, t: Target): Promise<SourceResult> {
-  const r = await glasser(apiKey, "web_research", { action: "search", query: t.name, limit: 10 });
+  const r = await glasser(apiKey, "web_research", { action: "search", query: queryFor(t), limit: 10 });
   const signals = rows(r.output.results).map((x) => ({
     title: str(x.title) ?? str(x.url) ?? "Untitled result",
     url: str(x.url),
@@ -57,7 +122,7 @@ async function fetchSearch(apiKey: string, t: Target): Promise<SourceResult> {
 }
 
 async function fetchNews(apiKey: string, t: Target): Promise<SourceResult> {
-  const r = await glasser(apiKey, "web_research", { action: "news", query: t.name, limit: 10 });
+  const r = await glasser(apiKey, "web_research", { action: "news", query: queryFor(t), limit: 10 });
   const signals = rows(r.output.items).map((x) => ({
     title: str(x.title) ?? "Untitled article",
     url: str(x.url),
@@ -102,6 +167,8 @@ type Collected = { target: Target; sources: Partial<Record<SourceKey, Signal[]>>
 
 async function watchCompetitor(
   apiKey: string,
+  openaiKey: string,
+  company: string,
   t: Target,
   emit: Emit,
   addCharge: (c: string | null) => void,
@@ -137,19 +204,19 @@ async function watchCompetitor(
     }
   };
 
-  // Search and news only need a name. Hiring and SEO need a domain, so when the
-  // user typed a bare name we wait for the search results to resolve one.
-  const searchP = run("search", () => fetchSearch(apiKey, t));
-  const newsP = run("news", () => fetchNews(apiKey, t));
-
+  // Every source is queried by domain, or by name plus domain. A typed bare name is
+  // resolved to its domain first; only if that fails do search and news fall back to the name.
   let domain = t.domain;
   if (!domain) {
-    domain = resolveDomain(t.name, await searchP);
+    domain = await resolveTarget(apiKey, openaiKey, t, company, addCharge);
     if (domain) {
       t.domain = domain;
       emit({ type: "competitor", competitor: t.id, domain });
     }
   }
+
+  const searchP = run("search", () => fetchSearch(apiKey, t));
+  const newsP = run("news", () => fetchNews(apiKey, t));
 
   const needsDomain = (source: SourceKey, job: (d: string) => Promise<SourceResult>) =>
     domain
@@ -160,7 +227,7 @@ async function watchCompetitor(
             competitor: t.id,
             source,
             status: "error",
-            error: "Could not resolve a website for this name. Enter the competitor as a domain (e.g. acme.com).",
+            error: "Could not resolve a website for this name. Enter the competitor as a domain (e.g. acme.ai or acme.com).",
           }),
         );
 
@@ -344,7 +411,7 @@ export async function POST(req: Request) {
           sources: SOURCES,
         });
 
-        const collected = await Promise.all(targets.map((t) => watchCompetitor(apiKey, t, emit, addCharge)));
+        const collected = await Promise.all(targets.map((t) => watchCompetitor(apiKey, openaiKey, companyName, t, emit, addCharge)));
         emit({ type: "spend", glasser_usd: fromMicros(spend) });
 
         const total = collected.reduce(

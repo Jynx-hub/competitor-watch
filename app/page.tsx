@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { parseHost, parseIdentity as parseEntry, type Identity } from "@/lib/domain";
 
 type SourceDef = { key: string; label: string; via: string };
 type Signal = { title: string; url: string | null; meta: string | null; snippet: string | null };
@@ -83,15 +84,15 @@ const COMPARISON = [
   },
 ];
 
-type Identity = { name: string; domain: string | null };
 // A competitor chip in the form. Suggested chips come from /api/competitors.
-type Pick = Identity & { key: string; reason: string | null; suggested: boolean; selected: boolean };
+type PickSource = "glasser" | "model";
+type Pick = Identity & { key: string; reason: string | null; suggested: boolean; selected: boolean; source: PickSource | null };
 
-// One NDJSON line from /api/competitors. pending: Glasser is still checking, another line follows.
+// One NDJSON line from /api/competitors. pending: Glasser is still sourcing, another line follows.
 type FindResult = {
   company?: Identity;
-  competitors: Array<Identity & { reason: string | null }>;
-  confirmed?: number;
+  competitors: Array<Identity & { reason: string | null; source?: PickSource }>;
+  from_glasser?: number;
   grounding?: "similar" | "search" | null;
   glasser_usd?: string;
   warning?: string | null;
@@ -99,46 +100,42 @@ type FindResult = {
 };
 
 const MAX_COMPETITORS = 3;
-const DOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
-
-// Mirrors parseTarget on the server: "https://www.rival.com/x" → Rival · rival.com.
-function parseEntry(raw: string): Identity {
-  const input = raw.trim();
-  const bare = input
-    .replace(/^https?:\/\//i, "")
-    .replace(/[/?#].*$/, "")
-    .replace(/^www\./i, "")
-    .toLowerCase();
-  if (DOMAIN_RE.test(bare)) {
-    const labels = bare.split(".");
-    const sld = labels[labels.length - 2] ?? labels[0];
-    return { name: sld.charAt(0).toUpperCase() + sld.slice(1), domain: bare };
-  }
-  return { name: input, domain: null };
-}
-
 const pickKey = (c: Identity) => (c.domain ?? c.name).toLowerCase();
 
-function addPick(picks: Pick[], entry: Identity, extra?: { reason: string | null; suggested: boolean }): Pick[] {
+function addPick(
+  picks: Pick[],
+  entry: Identity,
+  extra?: { reason: string | null; suggested: boolean; source?: PickSource | null },
+): Pick[] {
   const key = pickKey(entry);
   if (!entry.name || picks.some((p) => p.key === key)) return picks;
   const selected = picks.filter((p) => p.selected).length < MAX_COMPETITORS;
-  return [...picks, { ...entry, key, reason: extra?.reason ?? null, suggested: extra?.suggested ?? false, selected }];
+  return [
+    ...picks,
+    { ...entry, key, reason: extra?.reason ?? null, suggested: extra?.suggested ?? false, selected, source: extra?.source ?? null },
+  ];
 }
 
-// A plain name still gets a logo: guess "<name>.com" (Google → google.com).
+// A plain name still gets a logo. Favicon candidates, most likely first: the name itself
+// when it reads as a domain ("Copy.ai"), "<brand>.ai" for "Perplexity AI", then common TLDs.
 // Long free text (a description standing in for the name) is not worth a guess.
-function guessDomain(name: string): string | null {
+const LOGO_TLDS = ["com", "ai", "io", "co"];
+function guessDomains(name: string): string[] {
   const slug = name.toLowerCase().replace(/[^a-z0-9]/g, "");
-  return slug && slug.length <= 30 ? `${slug}.com` : null;
+  if (!slug || slug.length > 30) return [];
+  const asTyped = parseHost(name.replace(/\s+/g, ""));
+  const aiBrand = /\sAI$/i.test(name.trim()) && slug.length > 2 ? `${slug.slice(0, -2)}.ai` : null;
+  const all = [asTyped, aiBrand, ...LOGO_TLDS.map((tld) => `${slug}.${tld}`)].filter((d): d is string => Boolean(d));
+  return [...new Set(all)];
 }
 
 // Company logo from Google's favicon service, with a letter avatar when no domain is
 // known or guessable, the image fails, or Google answers with its 16px placeholder globe.
 function Logo({ name, domain: known, size = 20 }: { name: string; domain: string | null; size?: number }) {
-  const [failed, setFailed] = useState<string | null>(null);
-  const domain = known ?? guessDomain(name);
-  if (!domain || failed === domain) {
+  const [failed, setFailed] = useState<string[]>([]);
+  const domain = (known ? [known] : guessDomains(name)).find((d) => !failed.includes(d));
+  const fail = (d: string) => setFailed((prev) => (prev.includes(d) ? prev : [...prev, d]));
+  if (!domain) {
     return (
       <span
         aria-hidden
@@ -152,6 +149,7 @@ function Logo({ name, domain: known, size = 20 }: { name: string; domain: string
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
+      key={domain}
       src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`}
       alt=""
       width={size}
@@ -160,9 +158,9 @@ function Logo({ name, domain: known, size = 20 }: { name: string; domain: string
       referrerPolicy="no-referrer"
       className="shrink-0 rounded-md border border-line bg-surface object-contain"
       style={{ width: size, height: size }}
-      onError={() => setFailed(domain)}
+      onError={() => fail(domain)}
       onLoad={(e) => {
-        if (e.currentTarget.naturalWidth <= 16) setFailed(domain);
+        if (e.currentTarget.naturalWidth <= 16) fail(domain);
       }}
     />
   );
@@ -613,42 +611,42 @@ export default function Home() {
         setFormError(data?.error ?? `Could not find competitors (HTTP ${res.status}).`);
         return;
       }
-      // NDJSON: the model's picks arrive first, then one line once Glasser has checked them.
+      // NDJSON: quick model picks arrive first, then the list sourced from live Glasser data replaces them.
       let shown = false;
       const apply = (data: FindResult) => {
         if (!Array.isArray(data?.competitors)) return;
         const found = data.competitors;
+        const replacing = shown;
         if (data.company?.name) setResolved({ input: inputKey, name: data.company.name, domain: data.company.domain ?? null });
-        if (!shown) {
-          shown = true;
-          // Keep what the user typed in by hand; replace the previous round of suggestions.
-          setPicks((prev) =>
-            found.reduce(
-              (acc, c) => addPick(acc, { name: c.name, domain: c.domain ?? null }, { reason: c.reason ?? null, suggested: true }),
-              prev.filter((p) => !p.suggested),
-            ),
+        // Keep what the user typed in by hand and any choice already made on a chip that is still in the list.
+        setPicks((prev) => {
+          const chosen = new Map(prev.filter((p) => p.suggested).map((p) => [p.key, p.selected]));
+          const next = found.reduce(
+            (acc, c) =>
+              addPick(acc, { name: c.name, domain: c.domain ?? null }, { reason: c.reason ?? null, suggested: true, source: c.source ?? "model" }),
+            prev.filter((p) => !p.suggested),
           );
-          setFinding(false);
-        } else {
-          // The follow-up only corrects domains; chips the user already toggled stay as they are.
-          setPicks((prev) =>
-            prev.map((p) => {
-              const hit = p.suggested ? found.find((c) => c.name === p.name) : undefined;
-              return hit ? { ...p, domain: hit.domain ?? null } : p;
-            }),
-          );
-        }
+          if (!replacing) return next;
+          const kept = next.map((p) => (p.suggested && chosen.has(p.key) ? { ...p, selected: chosen.get(p.key) as boolean } : p));
+          // Never leave more chips selected than a run can watch.
+          let over = kept.filter((p) => p.selected).length - MAX_COMPETITORS;
+          if (over <= 0) return kept;
+          return [...kept]
+            .reverse()
+            .map((p) => (p.selected && over-- > 0 ? { ...p, selected: false } : p))
+            .reverse();
+        });
+        shown = true;
+        setFinding(false);
+        const fromGlasser = data.from_glasser ?? 0;
+        const fromModel = found.length - fromGlasser;
         setFindNote(
           data.pending
-            ? `${found.length} suggestions from gpt-4o-mini. Checking them against live Glasser data…`
+            ? `${found.length} quick picks from gpt-4o-mini. Sourcing candidates from live Glasser data…`
             : (data.warning ??
-                `${found.length} suggestions from gpt-4o-mini${
-                  data.confirmed
-                    ? `, ${data.confirmed} confirmed by ${
-                        data.grounding === "similar" ? "Glasser similar-company data" : "live Glasser search results"
-                      }`
-                    : ""
-                }${
+                `${fromGlasser} of ${found.length} sourced from ${
+                  data.grounding === "similar" ? "Glasser similar-company and search data" : "live Glasser search results"
+                }, ranked by gpt-4o-mini${fromModel > 0 ? `; ${fromModel} from the model alone` : ""}${
                   data.glasser_usd && data.glasser_usd !== "0.00" ? ` (Glasser $${data.glasser_usd})` : ""
                 }. Click a chip to include or skip it.`),
         );
@@ -907,7 +905,7 @@ export default function Home() {
                   <input
                     id="company"
                     className={`${inputClass} ${me && company.trim() ? "pl-11" : ""}`}
-                    placeholder="Name or domain, e.g. acme.com"
+                    placeholder="Name or domain, e.g. acme.ai"
                     value={company}
                     onChange={(e) => setCompany(e.target.value)}
                     disabled={running}
@@ -961,6 +959,20 @@ export default function Home() {
                           <Logo name={p.name} domain={p.domain} size={22} />
                           <span className="truncate font-medium">{p.name}</span>
                           {p.domain && <span className="hidden truncate font-mono text-xs text-slate-500 sm:inline">{p.domain}</span>}
+                          {p.source && (
+                            <span
+                              title={
+                                p.source === "glasser"
+                                  ? "Sourced from live Glasser data"
+                                  : "Suggested by gpt-4o-mini, not found in Glasser data"
+                              }
+                              className={`shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide ${
+                                p.source === "glasser" ? "bg-accent text-surface" : "border border-slate-300 text-slate-500"
+                              }`}
+                            >
+                              {p.source === "glasser" ? "Glasser" : "AI"}
+                            </span>
+                          )}
                           <span
                             aria-hidden
                             className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
@@ -988,7 +1000,7 @@ export default function Home() {
                   <input
                     aria-label="Add a competitor"
                     className={`${inputClass} min-w-40 flex-1`}
-                    placeholder="Add one yourself: rival.com"
+                    placeholder="Add one yourself: rival.ai or rival.com"
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => {
@@ -1044,8 +1056,8 @@ export default function Home() {
               </button>
               {!hasRun && (
                 <p className="text-sm leading-relaxed text-slate-600">
-                  Each run makes live, paid Glasser calls: 4 data sources per competitor. Finding competitors makes one
-                  or two.
+                  Each run makes live, paid Glasser calls: 4 data sources per competitor, plus one lookup for a
+                  competitor typed without a domain. Finding competitors makes one or two.
                 </p>
               )}
             </div>
