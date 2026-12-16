@@ -778,13 +778,7 @@ export default function Home() {
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-8">
           <div className="flex items-center gap-3">
-            <span aria-hidden className="flex h-8 w-8 items-center justify-center rounded-lg bg-ink text-surface">
-              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <circle cx="12" cy="12" r="9" />
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 12 18.4 5.6" />
-              </svg>
-            </span>
+            <img src="/logo.svg" alt="" aria-hidden className="h-8 w-8 rounded-lg" />
             <span className="text-base font-semibold tracking-tight text-ink">Competitor Watch</span>
           </div>
           <a
