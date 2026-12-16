@@ -55,17 +55,24 @@ export function parseTarget(raw: string, id: string): Target {
 
 // Hosts that describe a company but are never its own site.
 export const NOT_COMPANY_SITE =
-  /(^|\.)(linkedin|wikipedia|facebook|twitter|x|instagram|youtube|tiktok|crunchbase|github|g2|capterra|glassdoor|indeed|bloomberg|reddit|medium|apple|google|trustpilot|pitchbook|zoominfo|yahoo|forbes|techcrunch)\.[a-z.]+$/;
+  /(^|\.)(linkedin|wikipedia|facebook|twitter|x|instagram|youtube|tiktok|crunchbase|github|g2|capterra|getapp|softwareadvice|trustradius|producthunt|glassdoor|indeed|bloomberg|reddit|medium|apple|google|trustpilot|pitchbook|zoominfo|yahoo|forbes|techcrunch|imdb|rottentomatoes|amazon|quora)\.[a-z.]+$/;
 
-export function resolveDomain(name: string, results: Array<{ url: string | null }>): string | null {
+// Pick a company's own site out of search results. `guess` is a domain the model
+// proposed for the same name. Order: a guess the results confirm, a host whose
+// label is exactly the name, the unconfirmed guess, then a host containing the name.
+// Never "whatever ranked first": that is how a reviewer site became Confluence.
+export function resolveDomain(name: string, results: Array<{ url: string | null }>, guess: string | null = null): string | null {
   const slug = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const registrable = (h: string) => h.split(".").slice(-2).join(".");
   const hosts = results
     .map((r) => (r.url ? hostOf(r.url) : null))
-    .filter((h): h is string => Boolean(h) && !NOT_COMPANY_SITE.test(h as string));
-  const registrable = (h: string) => h.split(".").slice(-2).join(".");
-  const byName = hosts.find((h) => slug && h.replace(/[^a-z0-9]/g, "").includes(slug));
-  const pick = byName ?? hosts[0];
-  return pick ? registrable(pick) : null;
+    .filter((h): h is string => Boolean(h) && !NOT_COMPANY_SITE.test(h as string))
+    .map(registrable);
+  if (guess && hosts.includes(registrable(guess))) return guess;
+  const exact = slug ? hosts.find((h) => h.split(".")[0].replace(/[^a-z0-9]/g, "") === slug) : undefined;
+  if (exact) return exact;
+  if (guess) return guess;
+  return (slug ? hosts.find((h) => h.replace(/[^a-z0-9]/g, "").includes(slug)) : undefined) ?? null;
 }
 
 // Money from Glasser is an exact decimal string; sum in micro-USD, never floats.
@@ -103,7 +110,12 @@ export async function glasser(
   apiKey: string,
   capability: "web_research" | "company_intelligence" | "seo_research",
   body: Row,
+  // timeoutMs: hard budget for the whole call (request plus any polling). Default is the long watch budget.
+  opts: { timeoutMs?: number } = {},
 ): Promise<{ output: Row; provider: string | null; charge: string | null }> {
+  const started = Date.now();
+  const left = (fallback: number) =>
+    opts.timeoutMs ? Math.max(1, opts.timeoutMs - (Date.now() - started)) : fallback;
   const auth = { Authorization: `Bearer ${apiKey}` };
   const res = await fetch(`${GLASSER_BASE}/v1/solutions/gtm/${capability}`, {
     method: "POST",
@@ -113,23 +125,23 @@ export async function glasser(
       "Idempotency-Key": randomUUID(),
     },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(45_000),
+    signal: AbortSignal.timeout(left(45_000)),
     cache: "no-store",
   });
   let data = await readJson(res);
   if (!res.ok) throw new WatchError(glasserErrorMessage(res.status, data));
 
   // 202 / pending: poll the free result_url. Polling never creates a new Run.
-  const deadline = Date.now() + 40_000;
+  const deadline = started + (opts.timeoutMs ?? 40_000);
   while (data.result_status === "pending" || res.status === 202) {
     const resultUrl = str(data.result_url);
     if (!resultUrl || Date.now() > deadline) {
       throw new WatchError("Glasser run is still pending; try again shortly.");
     }
-    await new Promise((r) => setTimeout(r, 2000));
+    await new Promise((r) => setTimeout(r, opts.timeoutMs ? 600 : 2000));
     const poll = await fetch(new URL(resultUrl, GLASSER_BASE), {
       headers: auth,
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(left(20_000)),
       cache: "no-store",
     });
     const next = await readJson(poll);
