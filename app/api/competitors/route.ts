@@ -14,6 +14,7 @@ import {
   toMicros,
   type Row,
 } from "@/lib/glasser";
+import { brandLabel, registrableDomain } from "@/lib/domain";
 
 export const maxDuration = 60;
 
@@ -23,7 +24,7 @@ export const maxDuration = 60;
 // - domain given: Company intelligence · competitors (similar businesses)
 // - otherwise:    Web research · search for "<idea> competitors alternatives"
 // The model's picks are sent as soon as they exist (NDJSON line 1). Glasser gets
-// GLASSER_CAP_MS to confirm them and fix guessed domains (line 2); past that the
+// GLASSER_CAP_MS to confirm them and fill in or correct domains (line 2); past that the
 // suggestions stand as model-only.
 
 const GLASSER_CAP_MS = 4_500;
@@ -101,25 +102,33 @@ function ground(apiKey: string | undefined, domain: string | null, query: string
   return Promise.race([live, cap]);
 }
 
-// Check the model's picks against the evidence: fix guessed domains, count the confirmed ones.
+// Domains seen in the evidence, keyed by brand slug. Glasser's similar-companies rows name
+// the company outright; a search hit only counts when the host itself is the brand.
+function evidenceDomains(g: Grounding): Map<string, string> {
+  const known = new Map<string, string>();
+  for (const e of g.evidence) {
+    if (!e.domain || NOT_COMPANY_SITE.test(e.domain)) continue;
+    const domain = g.kind === "similar" ? e.domain : registrableDomain(e.domain);
+    const brand = slug(brandLabel(domain));
+    if (!known.has(brand)) known.set(brand, domain);
+    if (!known.has(slug(domain))) known.set(slug(domain), domain);
+    if (g.kind === "similar" && e.name && !known.has(slug(e.name))) known.set(slug(e.name), domain);
+  }
+  return known;
+}
+
+// Check the model's picks against the evidence: fill in missing domains, let Glasser's own
+// company rows correct the model's TLD, and count the confirmed ones.
 function refine(picks: Suggestion[], g: Grounding): { competitors: Suggestion[]; confirmed: number } {
   if (!g.kind) return { competitors: picks, confirmed: 0 };
-  // Domains Glasser reported directly, keyed by brand slug, to back-fill a name-only pick.
-  const knownDomains = new Map<string, string>();
-  if (g.kind === "similar") {
-    for (const e of g.evidence) {
-      if (!e.domain || NOT_COMPANY_SITE.test(e.domain)) continue;
-      knownDomains.set(slug(e.domain.split(".").slice(-2, -1)[0] ?? ""), e.domain);
-      if (e.name) knownDomains.set(slug(e.name), e.domain);
-    }
-  }
+  const knownDomains = evidenceDomains(g);
   const domains = new Set(g.evidence.map((e) => e.domain).filter(Boolean));
   const text = g.evidence.map((e) => `${e.name ?? ""} ${e.note ?? ""}`.toLowerCase()).join("\n");
   let confirmed = 0;
   const competitors = picks.map((p) => {
     const known = knownDomains.get(slug(p.name));
     if (known || (p.domain && domains.has(p.domain)) || text.includes(p.name.toLowerCase())) confirmed += 1;
-    return p.inferred && known ? { ...p, domain: known } : p;
+    return known && (p.inferred || g.kind === "similar") ? { ...p, domain: known, inferred: false } : p;
   });
   return { competitors, confirmed };
 }
@@ -128,10 +137,10 @@ function buildMessages(me: { name: string; domain: string | null } | null, descr
   const user = [
     me ? `Company: ${me.name}${me.domain ? ` (${me.domain})` : ""}` : "Company: not named yet",
     description ? `What it does: ${description}` : null,
-    'Return JSON: {"company":{"name":string,"domain":string|null},"competitors":[{"name":string,"domain":string,"reason":string}]}',
+    'Return JSON: {"company":{"name":string,"domain":string|null},"competitors":[{"name":string,"domain":string|null,"reason":string}]}',
     "5 real, operating companies selling to the same buyer, most direct competitor first. Never the company itself, media, review sites, directories or agencies.",
-    'name: short brand name. domain: bare primary domain such as "notion.so". reason: at most 10 words.',
-    "company.name: its short brand name, or a 2 to 4 word label for the idea. company.domain: its domain if given or well known, else null.",
+    'name: short brand name. domain: the bare primary domain the company really uses, with its real TLD: "perplexity.ai", "notion.so", "linear.app", "cal.com", "monzo.co.uk". Many startups are not on .com. Never append .com to a name as a guess; use null when you do not know the domain. reason: at most 10 words.',
+    "company.name: its short brand name, or a 2 to 4 word label for the idea. company.domain: its domain exactly as given (keep the TLD), or its real domain if well known, else null.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -199,17 +208,13 @@ export async function POST(req: Request) {
   if (me) seen.add(slug(me.name));
   const picks: Suggestion[] = [];
   for (const c of rows(parsed.competitors)) {
-    let domain = cleanDomain(c.domain);
+    const domain = cleanDomain(c.domain);
     const name =
       clip(str(c.name)?.replace(/,?\s+(inc|llc|ltd|corp|corporation|gmbh|plc)\.?$/i, ""), 60) ??
       (domain ? parseTarget(domain, "x").name : null);
     if (!name) continue;
-    let inferred = false;
-    if (!domain) {
-      // The model gave only a name: guess <name>.com until Glasser reports its real domain.
-      domain = slug(name) ? `${slug(name)}.com` : null;
-      inferred = Boolean(domain);
-    }
+    // The model gave only a name: leave the domain open for Glasser to fill in. Never force .com.
+    const inferred = !domain;
     const key = domain ?? slug(name);
     if (seen.has(key) || seen.has(slug(name))) continue;
     seen.add(key);
@@ -232,7 +237,8 @@ export async function POST(req: Request) {
     return `${JSON.stringify({
       company: {
         name: me?.domain ? me.name : (clip(resolved.name, 60) ?? me?.name ?? description.slice(0, 60)),
-        domain: me?.domain ?? cleanDomain(resolved.domain),
+        // As typed, else the site Glasser found for the name, else the model's answer.
+        domain: me?.domain ?? (g && me ? (evidenceDomains(g).get(slug(me.name)) ?? null) : null) ?? cleanDomain(resolved.domain),
       },
       competitors: checked.competitors,
       confirmed: checked.confirmed,

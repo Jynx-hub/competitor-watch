@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { brandLabel, parseIdentity, registrableDomain } from "./domain";
 
 // Glasser HTTP API (https://glasser.ai/docs/api-reference/overview):
 // base URL https://api.glasser.ai, `Authorization: Bearer <key>`, and an
@@ -28,8 +29,6 @@ export function rows(v: unknown): Row[] {
   return Array.isArray(v) ? (v.filter((r) => r && typeof r === "object") as Row[]) : [];
 }
 
-export const DOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
-
 export function hostOf(url: string): string | null {
   try {
     return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
@@ -39,33 +38,24 @@ export function hostOf(url: string): string | null {
 }
 
 export function parseTarget(raw: string, id: string): Target {
-  const input = raw.trim();
-  const bare = input
-    .replace(/^https?:\/\//i, "")
-    .replace(/[/?#].*$/, "")
-    .replace(/^www\./i, "")
-    .toLowerCase();
-  if (DOMAIN_RE.test(bare)) {
-    const labels = bare.split(".");
-    const sld = labels[labels.length - 2] ?? labels[0];
-    return { id, input, name: sld.charAt(0).toUpperCase() + sld.slice(1), domain: bare };
-  }
-  return { id, input, name: input, domain: null };
+  return { id, input: raw.trim(), ...parseIdentity(raw) };
 }
 
 // Hosts that describe a company but are never its own site.
 export const NOT_COMPANY_SITE =
-  /(^|\.)(linkedin|wikipedia|facebook|twitter|x|instagram|youtube|tiktok|crunchbase|github|g2|capterra|glassdoor|indeed|bloomberg|reddit|medium|apple|google|trustpilot|pitchbook|zoominfo|yahoo|forbes|techcrunch)\.[a-z.]+$/;
+  /(^|\.)((linkedin|wikipedia|facebook|twitter|instagram|youtube|tiktok|crunchbase|github|g2|capterra|glassdoor|indeed|bloomberg|reddit|medium|apple|google|trustpilot|pitchbook|zoominfo|yahoo|forbes|techcrunch)\.[a-z.]+|x\.com)$/;
 
+// The company's own site among search results, with whatever TLD it really uses
+// (perplexity.ai, linear.app, acme.co.uk). An exact brand match beats a partial one.
 export function resolveDomain(name: string, results: Array<{ url: string | null }>): string | null {
   const slug = name.toLowerCase().replace(/[^a-z0-9]/g, "");
   const hosts = results
     .map((r) => (r.url ? hostOf(r.url) : null))
     .filter((h): h is string => Boolean(h) && !NOT_COMPANY_SITE.test(h as string));
-  const registrable = (h: string) => h.split(".").slice(-2).join(".");
-  const byName = hosts.find((h) => slug && h.replace(/[^a-z0-9]/g, "").includes(slug));
-  const pick = byName ?? hosts[0];
-  return pick ? registrable(pick) : null;
+  const flat = (h: string) => h.replace(/[^a-z0-9]/g, "");
+  const exact = hosts.find((h) => slug && (flat(brandLabel(h)) === slug || flat(registrableDomain(h)) === slug));
+  const pick = exact ?? hosts.find((h) => slug && flat(h).includes(slug)) ?? hosts[0];
+  return pick ? registrableDomain(pick) : null;
 }
 
 // Money from Glasser is an exact decimal string; sum in micro-USD, never floats.

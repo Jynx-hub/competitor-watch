@@ -160,7 +160,7 @@ async function watchCompetitor(
             competitor: t.id,
             source,
             status: "error",
-            error: "Could not resolve a website for this name. Enter the competitor as a domain (e.g. acme.com).",
+            error: "Could not resolve a website for this name. Enter the competitor as a domain (e.g. acme.ai or acme.com).",
           }),
         );
 

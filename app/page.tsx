@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { parseHost, parseIdentity as parseEntry, type Identity } from "@/lib/domain";
 
 type SourceDef = { key: string; label: string; via: string };
 type Signal = { title: string; url: string | null; meta: string | null; snippet: string | null };
@@ -83,7 +84,6 @@ const COMPARISON = [
   },
 ];
 
-type Identity = { name: string; domain: string | null };
 // A competitor chip in the form. Suggested chips come from /api/competitors.
 type Pick = Identity & { key: string; reason: string | null; suggested: boolean; selected: boolean };
 
@@ -99,24 +99,6 @@ type FindResult = {
 };
 
 const MAX_COMPETITORS = 3;
-const DOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
-
-// Mirrors parseTarget on the server: "https://www.rival.com/x" → Rival · rival.com.
-function parseEntry(raw: string): Identity {
-  const input = raw.trim();
-  const bare = input
-    .replace(/^https?:\/\//i, "")
-    .replace(/[/?#].*$/, "")
-    .replace(/^www\./i, "")
-    .toLowerCase();
-  if (DOMAIN_RE.test(bare)) {
-    const labels = bare.split(".");
-    const sld = labels[labels.length - 2] ?? labels[0];
-    return { name: sld.charAt(0).toUpperCase() + sld.slice(1), domain: bare };
-  }
-  return { name: input, domain: null };
-}
-
 const pickKey = (c: Identity) => (c.domain ?? c.name).toLowerCase();
 
 function addPick(picks: Pick[], entry: Identity, extra?: { reason: string | null; suggested: boolean }): Pick[] {
@@ -126,19 +108,26 @@ function addPick(picks: Pick[], entry: Identity, extra?: { reason: string | null
   return [...picks, { ...entry, key, reason: extra?.reason ?? null, suggested: extra?.suggested ?? false, selected }];
 }
 
-// A plain name still gets a logo: guess "<name>.com" (Google → google.com).
+// A plain name still gets a logo. Favicon candidates, most likely first: the name itself
+// when it reads as a domain ("Copy.ai"), "<brand>.ai" for "Perplexity AI", then common TLDs.
 // Long free text (a description standing in for the name) is not worth a guess.
-function guessDomain(name: string): string | null {
+const LOGO_TLDS = ["com", "ai", "io", "co"];
+function guessDomains(name: string): string[] {
   const slug = name.toLowerCase().replace(/[^a-z0-9]/g, "");
-  return slug && slug.length <= 30 ? `${slug}.com` : null;
+  if (!slug || slug.length > 30) return [];
+  const asTyped = parseHost(name.replace(/\s+/g, ""));
+  const aiBrand = /\sAI$/i.test(name.trim()) && slug.length > 2 ? `${slug.slice(0, -2)}.ai` : null;
+  const all = [asTyped, aiBrand, ...LOGO_TLDS.map((tld) => `${slug}.${tld}`)].filter((d): d is string => Boolean(d));
+  return [...new Set(all)];
 }
 
 // Company logo from Google's favicon service, with a letter avatar when no domain is
 // known or guessable, the image fails, or Google answers with its 16px placeholder globe.
 function Logo({ name, domain: known, size = 20 }: { name: string; domain: string | null; size?: number }) {
-  const [failed, setFailed] = useState<string | null>(null);
-  const domain = known ?? guessDomain(name);
-  if (!domain || failed === domain) {
+  const [failed, setFailed] = useState<string[]>([]);
+  const domain = (known ? [known] : guessDomains(name)).find((d) => !failed.includes(d));
+  const fail = (d: string) => setFailed((prev) => (prev.includes(d) ? prev : [...prev, d]));
+  if (!domain) {
     return (
       <span
         aria-hidden
@@ -152,6 +141,7 @@ function Logo({ name, domain: known, size = 20 }: { name: string; domain: string
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
+      key={domain}
       src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`}
       alt=""
       width={size}
@@ -160,9 +150,9 @@ function Logo({ name, domain: known, size = 20 }: { name: string; domain: string
       referrerPolicy="no-referrer"
       className="shrink-0 rounded-md border border-line bg-surface object-contain"
       style={{ width: size, height: size }}
-      onError={() => setFailed(domain)}
+      onError={() => fail(domain)}
       onLoad={(e) => {
-        if (e.currentTarget.naturalWidth <= 16) setFailed(domain);
+        if (e.currentTarget.naturalWidth <= 16) fail(domain);
       }}
     />
   );
@@ -907,7 +897,7 @@ export default function Home() {
                   <input
                     id="company"
                     className={`${inputClass} ${me && company.trim() ? "pl-11" : ""}`}
-                    placeholder="Name or domain, e.g. acme.com"
+                    placeholder="Name or domain, e.g. acme.ai"
                     value={company}
                     onChange={(e) => setCompany(e.target.value)}
                     disabled={running}
@@ -988,7 +978,7 @@ export default function Home() {
                   <input
                     aria-label="Add a competitor"
                     className={`${inputClass} min-w-40 flex-1`}
-                    placeholder="Add one yourself: rival.com"
+                    placeholder="Add one yourself: rival.ai or rival.com"
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => {
