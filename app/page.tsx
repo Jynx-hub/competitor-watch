@@ -293,7 +293,7 @@ function renderInline(text: string): ReactNode[] {
   let m: RegExpExecArray | null;
   let i = 0;
   const chipClass =
-    "mx-0.5 inline whitespace-nowrap rounded-md bg-accent-soft px-1.5 py-0.5 align-baseline text-[0.8em] font-medium text-accent-deep transition-colors duration-150 hover:bg-accent hover:text-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+    "mx-0.5 inline whitespace-nowrap max-sm:whitespace-normal max-sm:box-decoration-clone max-sm:[overflow-wrap:anywhere] rounded-md bg-accent-soft px-1.5 py-0.5 align-baseline text-[0.8em] font-medium text-accent-deep transition-colors duration-150 hover:bg-accent hover:text-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
   const chip = (label: string, href: string) => (
     <a key={i++} href={href} target="_blank" rel="noopener noreferrer" className={chipClass}>
       {/^(source|link|here)$/i.test(label.trim()) ? hostLabel(href) : label}
@@ -329,9 +329,9 @@ function Markdown({ text, actions = false }: { text: string; actions?: boolean }
     if (!list) return;
     blocks.push(
       list.ordered ? (
-        <ol key={key++} className={actions ? "grid gap-x-10 gap-y-5 lg:grid-cols-2" : "space-y-3"}>
+        <ol key={key++} className={actions ? "grid grid-cols-1 gap-x-10 gap-y-5 lg:grid-cols-2" : "space-y-3"}>
           {list.items.map((item, idx) => (
-            <li key={idx} className="flex gap-4">
+            <li key={idx} className="flex gap-3 sm:gap-4">
               <span
                 aria-hidden
                 className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-mono text-sm font-semibold ${
@@ -407,7 +407,7 @@ function Markdown({ text, actions = false }: { text: string; actions?: boolean }
     );
   }
   flush();
-  return <div className="space-y-4 text-base">{blocks}</div>;
+  return <div className="space-y-4 break-words text-base">{blocks}</div>;
 }
 
 // Presentation only: cut the memo at its level-2 headings so each competitor and the action list get their own card.
@@ -724,7 +724,7 @@ export default function Home() {
   const sectionLabel = "font-mono text-xs font-medium uppercase tracking-[0.12em] text-slate-500";
 
   return (
-    <div className="min-h-screen bg-canvas text-slate-700">
+    <div className="min-h-screen overflow-x-clip bg-canvas text-slate-700">
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-8">
           <div className="flex items-center gap-3">
@@ -741,16 +741,16 @@ export default function Home() {
             href="https://glasser.ai"
             target="_blank"
             rel="noopener noreferrer"
-            className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-2 py-2 text-sm font-medium text-slate-600 transition-colors duration-150 hover:text-ink ${focusRing}`}
+            className={`inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-2 py-2 text-sm font-medium text-slate-600 sm:min-h-0 transition-colors duration-150 hover:text-ink ${focusRing}`}
           >
             <span aria-hidden className="h-2 w-2 rounded-full bg-emerald-500" />
-            Powered by Glasser
+            <span className="max-[420px]:sr-only">Powered by </span>Glasser
             <ExternalIcon />
           </a>
         </div>
       </header>
 
-      <main className="relative mx-auto max-w-7xl px-4 pb-24 sm:px-8">
+      <main className="relative mx-auto max-w-7xl px-4 pb-16 sm:px-8 sm:pb-24">
         {!hasRun && <div aria-hidden className="hero-grid pointer-events-none absolute inset-x-0 top-0 h-[32rem]" />}
 
         <div className="relative space-y-4 pt-6 empty:hidden">
@@ -774,24 +774,24 @@ export default function Home() {
           className={
             hasRun
               ? "relative pt-6"
-              : "relative grid items-center gap-12 pb-16 pt-12 sm:pt-16 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:gap-16 lg:pt-24"
+              : "relative grid grid-cols-1 items-center gap-8 pb-12 pt-8 sm:gap-12 sm:pb-16 sm:pt-16 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:gap-16 lg:pt-24"
           }
         >
           {!hasRun && (
-            <div className="max-w-2xl">
+            <div className="min-w-0 max-w-2xl">
               <p className="font-mono text-xs font-medium uppercase tracking-[0.14em] text-accent">
                 GTM agent on live Glasser data
               </p>
-              <h1 className="mt-4 font-display text-5xl leading-[1.04] tracking-tight text-ink sm:text-6xl lg:text-7xl">
+              <h1 className="mt-3 font-display text-[2.5rem] leading-[1.06] tracking-tight text-ink sm:mt-4 sm:text-6xl sm:leading-[1.04] lg:text-7xl">
                 Your competitors moved this week. <em className="text-accent">Know your next move.</em>
               </h1>
-              <p className="mt-6 max-w-xl text-lg leading-relaxed text-slate-600">
+              <p className="mt-4 max-w-xl text-base leading-relaxed text-slate-600 sm:mt-6 sm:text-lg">
                 Name up to three rivals. Competitor Watch pulls their news, hiring and search signals live through
                 Glasser, then writes a cited memo that ends with what to do this week.
               </p>
-              <div className="mt-8">
+              <div className="mt-6 sm:mt-8">
                 <p className="text-sm font-medium text-ink">Checked live for every competitor</p>
-                <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-3">
+                <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 sm:flex sm:flex-wrap sm:gap-x-6">
                   {HERO_SOURCES.map((s) => (
                     <li key={s.key} className="flex items-center gap-2 text-sm text-slate-600">
                       <span className="flex h-7 w-7 items-center justify-center rounded-md border border-line bg-surface text-accent">
@@ -807,7 +807,7 @@ export default function Home() {
 
           <form
             onSubmit={runWatch}
-            className={`rounded-xl border border-line bg-surface ${hasRun ? "p-4 shadow-card sm:p-5" : "p-6 shadow-raised sm:p-8"}`}
+            className={`min-w-0 rounded-xl border border-line bg-surface ${hasRun ? "p-4 shadow-card sm:p-5" : "p-5 shadow-raised sm:p-8"}`}
           >
             {!hasRun && (
               <div className="mb-6">
@@ -817,7 +817,7 @@ export default function Home() {
                 </p>
               </div>
             )}
-            <div className={hasRun ? "grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)] lg:items-start" : "space-y-6"}>
+            <div className={hasRun ? "grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,2fr)] lg:items-start" : "space-y-5 sm:space-y-6"}>
               <div>
                 <label htmlFor="company" className={labelClass}>
                   Your company
@@ -868,7 +868,7 @@ export default function Home() {
                     {picks.map((p) => (
                       <li
                         key={p.key}
-                        className={`inline-flex max-w-full animate-rise items-center gap-0.5 rounded-full border p-1 text-sm transition-colors duration-150 ${
+                        className={`inline-flex max-w-full animate-rise items-center gap-0.5 rounded-full border p-0 text-sm sm:p-1 transition-colors duration-150 ${
                           p.selected
                             ? "border-accent/40 bg-accent-soft text-ink"
                             : "border-dashed border-slate-300 bg-surface text-slate-600 hover:border-slate-400"
@@ -880,7 +880,7 @@ export default function Home() {
                           onClick={() => togglePick(p.key)}
                           disabled={running}
                           title={p.reason ?? (p.selected ? "Included in the watch. Click to skip." : "Click to include in the watch.")}
-                          className={`inline-flex min-w-0 cursor-pointer items-center gap-2 rounded-full py-0.5 pl-1 pr-1.5 disabled:cursor-not-allowed ${focusRing}`}
+                          className={`inline-flex min-h-11 min-w-0 cursor-pointer items-center gap-2 rounded-full py-0.5 pl-2 pr-1.5 disabled:cursor-not-allowed sm:min-h-0 sm:pl-1 ${focusRing}`}
                         >
                           <Logo name={p.name} domain={p.domain} size={22} />
                           <span className="truncate font-medium">{p.name}</span>
@@ -899,7 +899,7 @@ export default function Home() {
                           aria-label={`Remove ${p.name}`}
                           onClick={() => setPicks((prev) => prev.filter((x) => x.key !== p.key))}
                           disabled={running}
-                          className={`flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-500 transition-colors duration-150 hover:bg-line hover:text-ink disabled:cursor-not-allowed ${focusRing}`}
+                          className={`flex h-11 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-base text-slate-500 sm:h-6 sm:w-6 sm:text-sm transition-colors duration-150 hover:bg-line hover:text-ink disabled:cursor-not-allowed ${focusRing}`}
                         >
                           ×
                         </button>
@@ -939,7 +939,7 @@ export default function Home() {
                   onClick={findCompetitors}
                   disabled={running || finding || (!company.trim() && !description.trim())}
                   className={`mt-3 inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-accent/30 bg-accent-soft px-4 text-sm font-semibold text-accent-deep transition-colors duration-150 hover:border-accent hover:bg-accent hover:text-surface disabled:cursor-not-allowed disabled:border-line disabled:bg-canvas disabled:text-slate-400 ${focusRing} ${
-                    hasRun ? "" : "w-full"
+                    hasRun ? "w-full sm:w-auto" : "w-full"
                   }`}
                 >
                   {finding ? (
@@ -960,7 +960,7 @@ export default function Home() {
                 type="submit"
                 disabled={running || finding}
                 className={`inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-lg bg-accent px-6 text-base font-semibold text-surface shadow-card transition-colors duration-150 hover:bg-accent-deep active:bg-accent-deep disabled:cursor-not-allowed disabled:bg-slate-400 disabled:shadow-none ${focusRing} ${
-                  hasRun ? "" : "w-full"
+                  hasRun ? "w-full sm:w-auto" : "w-full"
                 }`}
               >
                 {running && <Spinner className="h-4 w-4 text-surface" />}
@@ -983,7 +983,7 @@ export default function Home() {
 
         {!hasRun && (
           <section aria-label="How it works" className="relative border-t border-line pt-10">
-            <ol className="grid gap-8 md:grid-cols-3 md:gap-0 md:divide-x md:divide-line">
+            <ol className="grid grid-cols-1 gap-8 md:grid-cols-3 md:gap-0 md:divide-x md:divide-line">
               {HOW_IT_WORKS.map((step, i) => (
                 <li key={step.title} className="md:px-8 md:first:pl-0 md:last:pr-0">
                   <span className="font-mono text-sm font-medium text-accent">0{i + 1}</span>
@@ -996,16 +996,16 @@ export default function Home() {
         )}
 
         {!hasRun && (
-          <section aria-labelledby="why-heading" className="relative mt-16 border-t border-line pt-10">
+          <section aria-labelledby="why-heading" className="relative mt-12 border-t border-line pt-8 sm:mt-16 sm:pt-10">
             <p className={sectionLabel}>Compared</p>
-            <h2 id="why-heading" className="mt-2 font-display text-4xl leading-tight tracking-tight text-ink sm:text-5xl">
+            <h2 id="why-heading" className="mt-2 font-display text-3xl leading-tight tracking-tight text-ink sm:text-5xl">
               Why not just ask Claude or ChatGPT?
             </h2>
-            <p className="mt-3 max-w-2xl text-lg leading-relaxed text-slate-600">
+            <p className="mt-3 max-w-2xl text-base leading-relaxed text-slate-600 sm:text-lg">
               A chat assistant is great for thinking out loud. Tracking competitors needs fresh data, the same checks
               every week, and proof you can click.
             </p>
-            <div className={`${cardClass} mt-8 overflow-hidden`}>
+            <div className="mt-8 md:overflow-hidden md:rounded-xl md:border md:border-line md:bg-surface md:shadow-card">
               <div aria-hidden className="hidden border-b border-line md:grid md:grid-cols-[13rem_minmax(0,1fr)_minmax(0,1fr)]">
                 <span />
                 <span className="px-6 py-4 font-mono text-xs font-medium uppercase tracking-[0.12em] text-slate-500">
@@ -1016,11 +1016,11 @@ export default function Home() {
                   Competitor Watch
                 </span>
               </div>
-              <ul className="divide-y divide-line">
+              <ul className="grid grid-cols-1 gap-4 md:block md:divide-y md:divide-line">
                 {COMPARISON.map((row) => (
-                  <li key={row.topic} className="md:grid md:grid-cols-[13rem_minmax(0,1fr)_minmax(0,1fr)]">
-                    <h3 className="px-6 pt-5 text-base font-semibold tracking-tight text-ink md:py-5">{row.topic}</h3>
-                    <div className="flex gap-3 px-6 py-4 md:py-5">
+                  <li key={row.topic} className="max-md:overflow-hidden max-md:rounded-xl max-md:border max-md:border-line max-md:bg-surface max-md:shadow-card md:grid md:grid-cols-[13rem_minmax(0,1fr)_minmax(0,1fr)]">
+                    <h3 className="px-4 pt-4 text-base font-semibold tracking-tight text-ink md:px-6 md:py-5">{row.topic}</h3>
+                    <div className="flex gap-3 px-4 py-3.5 md:px-6 md:py-5">
                       <svg className="mt-1 h-4 w-4 shrink-0 text-slate-400" viewBox="0 0 20 20" fill="none" aria-hidden>
                         <path d="M5 10h10" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
                       </svg>
@@ -1031,7 +1031,7 @@ export default function Home() {
                         {row.chat}
                       </p>
                     </div>
-                    <div className="flex gap-3 bg-accent-soft px-6 py-4 md:py-5">
+                    <div className="flex gap-3 bg-accent-soft px-4 py-3.5 md:px-6 md:py-5">
                       <svg className="mt-1 h-4 w-4 shrink-0 text-accent" viewBox="0 0 20 20" fill="none" aria-hidden>
                         <path d="m4.5 10.5 3.5 3.5 7.5-8" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
                       </svg>
@@ -1054,7 +1054,7 @@ export default function Home() {
             <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
               <div>
                 <p className={sectionLabel}>Live Glasser calls</p>
-                <h1 className="mt-2 flex items-center gap-3 font-display text-4xl leading-tight tracking-tight text-ink sm:text-5xl">
+                <h1 className="mt-2 flex items-center gap-3 font-display text-3xl leading-tight tracking-tight text-ink sm:text-5xl">
                   {phase}
                   {(running || memoStatus === "writing") && <Spinner className="h-5 w-5 text-accent" />}
                 </h1>
@@ -1093,7 +1093,7 @@ export default function Home() {
             </div>
 
             <div
-              className={`mt-6 grid gap-4 ${competitors.length > 1 ? "md:grid-cols-2" : ""} ${competitors.length > 2 ? "lg:grid-cols-3" : ""}`}
+              className={`mt-6 grid grid-cols-1 gap-4 ${competitors.length > 1 ? "md:grid-cols-2" : ""} ${competitors.length > 2 ? "lg:grid-cols-3" : ""}`}
             >
               {competitors.map((c) => (
                 <div key={c.id} className={`${cardClass} animate-rise p-4 sm:p-5`}>
@@ -1158,14 +1158,14 @@ export default function Home() {
         )}
 
         {hasRun && (
-          <section ref={memoSectionRef} aria-label="Memo" className="mt-16 scroll-mt-6">
+          <section ref={memoSectionRef} aria-label="Memo" className="mt-12 scroll-mt-4 sm:mt-16 sm:scroll-mt-6">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div className="min-w-0">
                 <p className={`${sectionLabel} flex items-center gap-2`}>
                   This week&apos;s memo
                   {memoStatus === "writing" && <Spinner className="h-3.5 w-3.5 text-accent" />}
                 </p>
-                <h2 className="mt-2 font-display text-4xl leading-tight tracking-tight text-ink sm:text-5xl">
+                <h2 className="mt-2 font-display text-3xl leading-tight tracking-tight text-ink sm:text-5xl">
                   {parsedMemo.title ?? "What changed, and what to do about it"}
                 </h2>
                 {watched && (
@@ -1180,7 +1180,7 @@ export default function Home() {
                 type="button"
                 onClick={copyMemo}
                 disabled={!memo || memoStatus === "writing"}
-                className={`inline-flex h-11 cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface px-4 text-sm font-medium text-ink shadow-card transition-colors duration-150 hover:border-slate-400 hover:bg-canvas disabled:cursor-not-allowed disabled:text-slate-400 disabled:shadow-none ${focusRing}`}
+                className={`inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-line bg-surface px-4 text-sm font-medium text-ink shadow-card sm:w-auto transition-colors duration-150 hover:border-slate-400 hover:bg-canvas disabled:cursor-not-allowed disabled:text-slate-400 disabled:shadow-none ${focusRing}`}
               >
                 {copied ? (
                   <svg className="h-4 w-4 text-emerald-600" viewBox="0 0 20 20" fill="none" aria-hidden>
@@ -1199,18 +1199,18 @@ export default function Home() {
             {memo ? (
               <div className="mt-8 space-y-6">
                 {parsedMemo.intro && (
-                  <div className={`${cardClass} p-6`}>
+                  <div className={`${cardClass} p-4 sm:p-6`}>
                     <Markdown text={parsedMemo.intro} />
                   </div>
                 )}
                 {changeSections.length > 0 && (
                   <div
-                    className={`grid gap-6 ${changeSections.length > 1 ? "md:grid-cols-2" : ""} ${changeSections.length > 2 ? "xl:grid-cols-3" : ""}`}
+                    className={`grid grid-cols-1 gap-6 ${changeSections.length > 1 ? "md:grid-cols-2" : ""} ${changeSections.length > 2 ? "xl:grid-cols-3" : ""}`}
                   >
                     {changeSections.map((sec, i) => {
                       const match = findCompetitor(sec.heading);
                       return (
-                        <article key={i} className={`${cardClass} animate-rise p-6`}>
+                        <article key={i} className={`${cardClass} animate-rise p-4 sm:p-6`}>
                           <header className="mb-5 flex min-h-14 items-center gap-3 border-b border-line pb-4">
                             <Logo name={match?.name ?? sec.heading} domain={match?.domain ?? null} size={36} />
                             <div className="min-w-0">
@@ -1237,7 +1237,7 @@ export default function Home() {
                 {actionSections.map((sec, i) => (
                   <article
                     key={i}
-                    className="animate-rise rounded-xl border border-amber-300 bg-amber-50 p-6 shadow-card sm:p-8"
+                    className="animate-rise rounded-xl border border-amber-300 bg-amber-50 p-4 shadow-card sm:p-8"
                   >
                     <header className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2">
                       <span aria-hidden className="flex h-10 w-10 items-center justify-center rounded-lg bg-amber-400 text-ink">
@@ -1245,7 +1245,7 @@ export default function Home() {
                           <path d="M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z" />
                         </svg>
                       </span>
-                      <h3 className="font-display text-3xl leading-tight tracking-tight text-ink sm:text-4xl">
+                      <h3 className="font-display text-2xl leading-tight tracking-tight text-ink sm:text-4xl">
                         {renderInline(sec.heading)}
                       </h3>
                     </header>
@@ -1261,7 +1261,7 @@ export default function Home() {
                 ))}
               </div>
             ) : memoStatus === "error" ? null : (
-              <div className={`${cardClass} mt-8 p-6`}>
+              <div className={`${cardClass} mt-8 p-4 sm:p-6`}>
                 <p className="flex items-center gap-2 text-base text-slate-600">
                   {memoStatus === "writing" ? "Writing the memo…" : "The memo is written once every data source has reported."}
                 </p>
@@ -1281,27 +1281,27 @@ export default function Home() {
         )}
 
         {hasRun && (
-          <section aria-label="Raw signals" className="mt-16">
+          <section aria-label="Raw signals" className="mt-12 sm:mt-16">
             <p className={sectionLabel}>Evidence</p>
-            <h2 className="mt-2 font-display text-4xl leading-tight tracking-tight text-ink">Raw signals from Glasser</h2>
+            <h2 className="mt-2 font-display text-3xl leading-tight tracking-tight text-ink sm:text-4xl">Raw signals from Glasser</h2>
             <p className="mt-2 max-w-2xl leading-relaxed text-slate-600">
               Everything the memo was written from, with a link to each source.
             </p>
             <div className="mt-8 space-y-10">
               {competitors.map((c) => (
                 <div key={c.id}>
-                  <h3 className="mb-4 flex items-center gap-3 text-xl font-semibold tracking-tight text-ink">
+                  <h3 className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xl font-semibold tracking-tight text-ink">
                     <Logo name={c.name} domain={c.domain} size={28} />
                     {c.name}
                     {c.domain && <span className="font-mono text-xs font-normal text-slate-500">{c.domain}</span>}
                   </h3>
-                  <div className="grid gap-4 md:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     {sources.map((s) => {
                       const st = c.sources[s.key];
                       return (
-                        <div key={s.key} className={`${cardClass} p-5`}>
+                        <div key={s.key} className={`${cardClass} p-4 sm:p-5`}>
                           <div className="mb-4 flex items-center justify-between gap-3">
-                            <span className="flex items-center gap-2 text-base font-semibold text-ink">
+                            <span className="flex shrink-0 items-center gap-2 text-base font-semibold text-ink">
                               <Logo name={c.name} domain={c.domain} size={18} />
                               <span className="text-accent">
                                 <SourceGlyph sourceKey={s.key} />
@@ -1326,7 +1326,7 @@ export default function Home() {
                               {st.signals.map((sig, i) => {
                                 const href = safeHref(sig.url);
                                 return (
-                                  <li key={i} className="py-3 first:pt-0 last:pb-0">
+                                  <li key={i} className="py-3 [overflow-wrap:anywhere] first:pt-0 last:pb-0">
                                     {href ? (
                                       <a
                                         href={href}
