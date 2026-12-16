@@ -3,13 +3,75 @@
 @theme inline {
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+  --font-display: var(--font-instrument-serif), ui-serif, Georgia, serif;
+}
+
+@theme {
+  /* Cool-tinted neutrals: no pure black or white anywhere. */
+  --color-canvas: #f3f5f9;
+  --color-surface: #fdfdfe;
+  --color-ink: #0c1424;
+  --color-line: #dde3ec;
+
+  /* One accent (cobalt) for anything interactive or in flight; amber only marks the actions. */
+  --color-accent: #1d4ed8;
+  --color-accent-deep: #1e3a8a;
+  --color-accent-soft: #e8eefd;
+
+  /* Light from above: tight contact shadow + soft ambient, tinted to the ink. */
+  --shadow-card: 0 1px 2px rgb(12 20 36 / 0.05), 0 4px 14px -4px rgb(12 20 36 / 0.08);
+  --shadow-raised: 0 1px 2px rgb(12 20 36 / 0.06), 0 16px 40px -12px rgb(12 20 36 / 0.18);
+
+  --animate-rise: rise 0.3s ease-out both;
+  --animate-sweep: sweep 1.5s ease-in-out infinite;
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @keyframes sweep {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(400%);
+    }
+  }
 }
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 body {
-  background: #09090b;
-  color: #e4e4e7;
+  background: var(--color-canvas);
+  color: #334155;
+}
+
+::selection {
+  background: rgb(29 78 216 / 0.18);
+}
+
+/* Faint dot grid behind the hero, fading out before the content below it. */
+.hero-grid {
+  background-image: radial-gradient(circle at 1px 1px, rgb(12 20 36 / 0.1) 1px, transparent 0);
+  background-size: 24px 24px;
+  mask-image: linear-gradient(to bottom, black 20%, transparent 90%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
