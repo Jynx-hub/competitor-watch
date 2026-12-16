@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 720" width="1600" height="720" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>Competitor Watch</title>
+  <defs>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#0c1424" fill-opacity="0.12"/>
+    </pattern>
+    <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.15" stop-color="#ffffff"/>
+      <stop offset="0.95" stop-color="#000000"/>
+    </linearGradient>
+    <mask id="fadeMask">
+      <rect width="1600" height="720" fill="url(#fade)"/>
+    </mask>
+    <filter id="raised" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#0c1424" flood-opacity="0.14"/>
+      <feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#0c1424" flood-opacity="0.06"/>
+    </filter>
+    <g id="check" fill="none" stroke="#047857" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m0 5 3.5 3.5 7.5-8"/>
+    </g>
+  </defs>
+
+  <rect width="1600" height="720" fill="#f3f5f9"/>
+  <rect width="1600" height="720" fill="url(#dots)" mask="url(#fadeMask)"/>
+
+  <!-- Wordmark -->
+  <rect x="96" y="84" width="44" height="44" rx="11" fill="#0c1424"/>
+  <g transform="translate(106 94)" fill="none" stroke="#fdfdfe" stroke-width="2" stroke-linecap="round">
+    <circle cx="12" cy="12" r="9"/>
+    <circle cx="12" cy="12" r="4"/>
+    <path d="M12 12 18.4 5.6"/>
+  </g>
+  <text x="156" y="115" font-size="25" font-weight="600" fill="#0c1424" letter-spacing="-0.4">Competitor Watch</text>
+
+  <!-- Headline -->
+  <text x="96" y="226" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="500" fill="#1d4ed8" letter-spacing="2.4">GTM AGENT ON LIVE GLASSER DATA</text>
+  <g font-family="Georgia, 'Times New Roman', serif" font-size="78" fill="#0c1424" letter-spacing="-1.6">
+    <text x="96" y="318">Your competitors</text>
+    <text x="96" y="402">moved this week.</text>
+    <text x="96" y="486" font-style="italic" fill="#1d4ed8">Know your next move.</text>
+  </g>
+  <g font-size="22" fill="#475569">
+    <text x="96" y="548">Name up to three rivals. Get a cited memo built from their live</text>
+    <text x="96" y="582">news, hiring and search signals, ending in what to do this week.</text>
+  </g>
+  <text x="96" y="644" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#64748b" letter-spacing="0.6">Ship an Agent Hackathon · Glasser AI track</text>
+
+  <!-- Run card -->
+  <g filter="url(#raised)">
+    <rect x="960" y="84" width="544" height="552" rx="18" fill="#fdfdfe" stroke="#dde3ec"/>
+  </g>
+  <rect x="992" y="116" width="40" height="40" rx="9" fill="#0c1424"/>
+  <text x="1012" y="142" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="15" font-weight="600" fill="#fdfdfe">C</text>
+  <text x="1046" y="134" font-size="20" font-weight="600" fill="#0c1424" letter-spacing="-0.3">Clickup</text>
+  <text x="1046" y="154" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#64748b">clickup.com</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#64748b">
+    <text x="1042" y="216">via serper</text>
+    <text x="1042" y="270">via serper</text>
+    <text x="1042" y="324">via predictleads</text>
+    <text x="1042" y="378">via dataforseo</text>
+  </g>
+  <g font-size="16" font-weight="500" fill="#0c1424">
+    <text x="1042" y="199">Google footprint</text>
+    <text x="1042" y="253">Recent news</text>
+    <text x="1042" y="307">Hiring signals</text>
+    <text x="1042" y="361">SEO keywords</text>
+  </g>
+  <g font-size="14" font-weight="500" fill="#047857" text-anchor="end">
+    <text x="1472" y="207">7 signals</text>
+    <text x="1472" y="261">10 signals</text>
+    <text x="1472" y="315">15 signals</text>
+    <text x="1472" y="369">10 signals</text>
+  </g>
+  <use href="#check" x="1388" y="197"/>
+  <use href="#check" x="1380" y="251"/>
+  <use href="#check" x="1380" y="305"/>
+  <use href="#check" x="1380" y="359"/>
+
+  <!-- Source glyphs -->
+  <g fill="#fdfdfe" stroke="#dde3ec">
+    <rect x="992" y="184" width="36" height="36" rx="7"/>
+    <rect x="992" y="238" width="36" height="36" rx="7"/>
+    <rect x="992" y="292" width="36" height="36" rx="7"/>
+    <rect x="992" y="346" width="36" height="36" rx="7"/>
+  </g>
+  <g fill="none" stroke="#1d4ed8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(1001 193) scale(0.75)">
+      <circle cx="11" cy="11" r="7"/>
+      <path d="m20 20-3.6-3.6"/>
+    </g>
+    <g transform="translate(1001 247) scale(0.75)">
+      <path d="M4 5h12v14H6a2 2 0 0 1-2-2V5Z"/>
+      <path d="M16 9h4v8a2 2 0 0 1-2 2h-2M8 9h4M8 13h4"/>
+    </g>
+    <g transform="translate(1001 301) scale(0.75)">
+      <path d="M4 8h16v11H4z"/>
+      <path d="M9 8V5h6v3M4 13h16"/>
+    </g>
+    <g transform="translate(1001 355) scale(0.75)">
+      <path d="m3 17 6-6 4 4 8-8"/>
+      <path d="M15 7h6v6"/>
+    </g>
+  </g>
+
+  <!-- Actions -->
+  <rect x="992" y="412" width="480" height="192" rx="12" fill="#fffbeb" stroke="#fcd34d"/>
+  <rect x="1012" y="432" width="34" height="34" rx="8" fill="#fbbf24"/>
+  <path transform="translate(1019 439) scale(0.84)" d="M13 3 5 13.5h6L10 21l8-10.5h-6L13 3Z" fill="none" stroke="#0c1424" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="1060" y="458" font-family="Georgia, 'Times New Roman', serif" font-size="25" fill="#0c1424" letter-spacing="-0.4">What to do this week</text>
+  <g fill="#0c1424">
+    <circle cx="1029" cy="500" r="11"/>
+    <circle cx="1029" cy="534" r="11"/>
+    <circle cx="1029" cy="568" r="11"/>
+  </g>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#fdfdfe" text-anchor="middle">
+    <text x="1029" y="504">1</text>
+    <text x="1029" y="538">2</text>
+    <text x="1029" y="572">3</text>
+  </g>
+  <g fill="#fde68a">
+    <rect x="1054" y="494" width="372" height="12" rx="6"/>
+    <rect x="1054" y="528" width="312" height="12" rx="6"/>
+    <rect x="1054" y="562" width="348" height="12" rx="6"/>
+  </g>
+</svg>
