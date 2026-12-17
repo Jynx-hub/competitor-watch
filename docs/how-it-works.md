@@ -100,10 +100,3 @@ The memo prompt receives up to 8 signals per source, with snippets cut to 200 ch
 
 In the README's captured run, Glasser routed these calls to serper (search and news), predictleads
 (jobs) and dataforseo (SEO).
-
-## Mismatch between the README and the code
-
-The README's architecture diagram and the paragraph under it say hiring and SEO wait for the main
-search results to find a domain. The current code (`resolveTarget` in `app/api/watch/route.ts`)
-instead finds the domain first, with its own search plus a model guess, and then runs all four
-sources.

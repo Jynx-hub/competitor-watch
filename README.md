@@ -19,7 +19,7 @@ Built for the Ship an Agent Hackathon, Glasser AI track. Try it at **https://com
 **The wedge:** a chat assistant answers from what it remembers. Competitor Watch answers from what it just fetched, shows every raw signal under the memo, and prints what the run cost.
 
 > [!IMPORTANT]
-> There is no mock data. Every watch makes live, paid Glasser calls (4 per competitor, up to 12 per run) plus one OpenAI call, and "Find competitors" makes 1 or 2 more Glasser calls plus one OpenAI call. If `GLASSER_API_KEY` is missing, the app says so and refuses to run a watch. If no signals come back, no memo is written.
+> There is no mock data. Every watch makes live, paid Glasser calls (4 per competitor, or 5 when it is typed as a bare name, so up to 15 per run) plus one OpenAI call for the memo and one small one per bare name, and "Find competitors" makes 1 or 2 more Glasser calls plus one OpenAI call. If `GLASSER_API_KEY` is missing, the app says so and refuses to run a watch. If no signals come back, no memo is written.
 
 ## How it works
 
@@ -132,10 +132,15 @@ flowchart TD
     S -->|up to 5 suggestions| U
     U -->|POST company + 1 to 3 competitors| W[/api/watch/]
     W --> T[Parse each input into a name and a domain]
-    T --> A[Glasser web_research: search]
+    T -->|bare name| R[Resolve the domain: Glasser site search + OpenAI guess]
+    R --> A
+    T -->|domain given| A[Glasser web_research: search]
+    R --> B
     T --> B[Glasser web_research: news]
-    A -->|resolves a domain for bare names| C[Glasser company_intelligence: jobs]
-    A -->|resolves a domain for bare names| D[Glasser seo_research: ranked_keywords]
+    R --> C
+    T --> C[Glasser company_intelligence: jobs]
+    R --> D
+    T --> D[Glasser seo_research: ranked_keywords]
     A --> M[Up to 8 signals per source per competitor]
     B --> M
     C --> M
@@ -145,7 +150,7 @@ flowchart TD
     O2 -->|memo_delta| U
 ```
 
-Competitors run in parallel, and so do the four sources inside each one. Search and news only need a name. Hiring and SEO need a domain, so when you type a bare name the route waits for the search results and picks the company's own site from them, skipping hosts such as LinkedIn, Wikipedia and Crunchbase. If none resolves, those two sources fail with a message asking for a domain and the rest of the run carries on.
+Competitors run in parallel, and so do the four sources inside each one. Every source is queried by domain, or by name plus domain (`Coda coda.io`, never the bare word "Coda"). When you type a bare name, the route first resolves its domain: a Glasser search for `<name> company official website` runs alongside a small `gpt-4o-mini` call that guesses the domain, knowing whose competitor it is. `resolveDomain` (`lib/glasser.ts`) prefers the guess when the search results confirm it, then a result whose brand label is exactly the name, then the unconfirmed guess, then a result containing the name. It skips hosts such as LinkedIn, G2, Crunchbase and IMDb, and keeps the real TLD (`.ai`, `.app`, `.co.uk`). If none resolves, search and news fall back to the name, hiring and SEO fail with a message asking for a domain, and the rest of the run carries on.
 
 ### One watch, end to end
 
@@ -239,7 +244,7 @@ The same run also showed where the output is weak. Search and news are queried b
 
 - **Keys stay on the server.** Both keys are read from `process.env` inside route handlers. `GET /api/watch` reports only whether each one is set, as a boolean.
 - **Nothing is stored.** There is no database and no account. A run lives in the response stream and in the browser tab.
-- **What leaves the app.** Company and competitor names go to Glasser. The fetched signals and your company name go to OpenAI. A description typed for "Find competitors" goes to both. Logos are loaded by the browser from Google's favicon service, so each domain on screen is sent to Google.
+- **What leaves the app.** Company and competitor names go to Glasser. The fetched signals, your company name, and any competitor typed as a bare name (for the domain guess) go to OpenAI. A description typed for "Find competitors" goes to both. Logos are loaded by the browser from Google's favicon service, so each domain on screen is sent to Google.
 - **Input limits.** Inputs are trimmed and capped (120 characters per company, 400 for a description), and the 1 to 3 competitor rule is enforced on the server as well as in the form.
 - **Links.** Signal URLs are rendered only when they start with `http://` or `https://`, and open with `rel="noopener noreferrer"`. The memo is rendered as React nodes, never as raw HTML.
 - **Paid calls.** Each Glasser request has its own `Idempotency-Key`, and pending results are polled instead of requested again.
@@ -248,13 +253,12 @@ The same run also showed where the output is weak. Search and news are queried b
 
 ## Known limitations and next steps
 
-- **Name ambiguity.** Search and news use the competitor's name even when you give a domain (`coda.io` becomes the query "Coda"). Next: add the domain to those queries.
 - **No memory.** Nothing is saved between runs, so the memo cannot say what is new since last week. Next: store each run and diff the signals.
 - **On demand only.** The memo is weekly in intent, but a person has to press the button. Next: scheduled runs with delivery.
 - **Citations are prompted, not checked.** The model is told to copy URLs from the signals; the code does not verify that it did. Next: reject or flag any link that is not in the evidence.
-- **Domain guessing.** A bare name resolves to the first plausible host in the search results, cut to its last two labels, which is wrong for domains like `example.co.uk`. A suggested competitor with no domain falls back to `<name>.com`.
+- **Domain guessing.** A bare name's domain comes from search results plus a model guess. It can still pick the wrong company when a name is shared, and a guess the results do not confirm is used anyway. Entering a domain avoids this.
 - **Open endpoints.** No authentication or rate limiting (see Security).
-- **Time budget.** Routes are capped at 60 s. A Glasser call can take up to 45 s and a pending result up to 40 s more, so a slow run can be cut off before the memo finishes.
+- **Time budget.** Routes are capped at 60 s. Resolving a bare name can take up to 8 s, a Glasser call up to 45 s and a pending result up to 40 s more, so a slow run can be cut off before the memo finishes.
 - **Partial spend.** The total covers Glasser charges only. OpenAI usage is not tracked, and the charge for "Find competitors" is returned by the API but is not part of a run's total.
 - **Context cap.** Only the first 8 signals per source per competitor reach the model.
 - **No tests.** See Validation.
@@ -271,8 +275,11 @@ competitor-watch/
 │       ├── watch/route.ts        # GET key status; POST the streamed watch run
 │       └── competitors/route.ts  # POST competitor suggestions
 ├── lib/
-│   └── glasser.ts                # Glasser fetch wrapper, domain parsing, money helpers
-├── docs/images/                  # README images: hero, how it works, screenshots
+│   ├── glasser.ts                # Glasser fetch wrapper, domain resolution, money helpers
+│   └── domain.ts                 # domain parsing for any TLD (shared with the page)
+├── docs/
+│   ├── how-it-works.md           # reference for every Glasser call
+│   └── images/                   # README images: hero, how it works, screenshots
 ├── public/                       # static assets
 ├── next.config.ts
 ├── eslint.config.mjs
