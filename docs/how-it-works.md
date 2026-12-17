@@ -1,87 +1,109 @@
-# How Competitor Watch works
+# How Competitor Watch uses Glasser
 
-Notes from reading the code (`app/api/watch/route.ts`). See `README.md` for setup.
+A reference for every Glasser call the app makes, taken from the code: `lib/glasser.ts`,
+`app/api/watch/route.ts` and `app/api/competitors/route.ts`. For setup, architecture diagrams and
+stream events, see `README.md`.
 
-## What it is
+## In one paragraph
 
-A GTM agent. You enter your company and 1 to 3 competitors (domains work best; bare names also
-work). For each competitor it pulls live signals from the paid Glasser API, then one OpenAI call
-(`gpt-4o-mini`) writes a memo covering:
+You enter your company and 1 to 3 competitors. For each competitor, Glasser fetches four live
+signals: Google results, news, job postings and SEO keywords. OpenAI `gpt-4o-mini` then writes a
+memo from only those signals, covering what changed (with source links) and 3 to 5 actions for this
+week. A second endpoint suggests competitors for you, also from Glasser data. Glasser is the only
+data source. OpenAI only ranks, guesses domains and writes.
 
-- **What changed**, per competitor, with a source link for each point
-- **What to do this week**: 3 to 5 concrete actions
+## The client: `glasser()` in `lib/glasser.ts`
 
-There is no mock data. A missing key or a failed source shows up as an error.
+- `POST https://api.glasser.ai/v1/solutions/gtm/{capability}`, where `capability` is
+  `web_research`, `company_intelligence` or `seo_research`.
+- Headers: `Authorization: Bearer $GLASSER_API_KEY` and a fresh `Idempotency-Key` (a UUID) on every
+  request, so a retried request is not billed twice.
+- **Pending results:** a `202` or `result_status: "pending"` response is polled at `result_url`.
+  Polling is free.
+  - Default budget: 45 s for the request, then polling every 2 s until 40 s.
+  - With `timeoutMs` set: one hard budget covers the request and all polling, which happens every
+    600 ms.
+- **Errors** become readable messages:
+  - 401: bad key
+  - 402: balance too low
+  - 429: rate limit
+  - `result_status: "error"` or `status: "FAILED"`: Glasser's own error code and message
+- Returns `{output, provider, charge_usd}`. Charges are summed in micro-USD with `BigInt`, never
+  floats, and the run total is shown to the user.
 
-## How it uses Glasser
+## Every call the app makes
 
-Glasser is the only data source. OpenAI only writes the memo from the signals Glasser returns.
+### `POST /api/watch`: build the memo
 
-### Request
+| When | Capability | Body | Budget |
+|---|---|---|---|
+| Only for a competitor typed as a bare name | `web_research` | `{action: "search", query: "<name> company official website", limit: 6}` | 8 s |
+| Every competitor | `web_research` | `{action: "search", query, limit: 10}` | default |
+| Every competitor | `web_research` | `{action: "news", query, limit: 10}` | default |
+| If a domain is known | `company_intelligence` | `{action: "jobs", domain, limit: 15}` | default |
+| If a domain is known | `seo_research` | `{action: "ranked_keywords", domain, limit: 10}` | default |
 
-Each call is a `POST` to `https://api.glasser.ai/v1/solutions/gtm/{capability}` with:
+- **`query`:** the name plus the domain, for example `"Coda coda.io"`. It is never a bare brand word,
+  because "Coda" alone returns a film. It falls back to the name only if no domain could be found.
+- **Calls per competitor:** 4 if it was typed as a domain, 5 if it was typed as a bare name.
+- **Bare names:** the domain is looked up *before* the four sources run. Two lookups run in
+  parallel:
+  1. The official-site search above.
+  2. A small OpenAI call that guesses the domain, knowing whose competitor this is.
 
-- `Authorization: Bearer $GLASSER_API_KEY`
-- `Idempotency-Key: <fresh UUID>`, so a retried request is not billed twice
+  Then `resolveDomain` picks, in this order:
+  1. The guess, if the search results confirm it.
+  2. A result host whose brand label is exactly the name.
+  3. The unconfirmed guess.
+  4. A result host that contains the name.
 
-### Four calls per competitor, mostly in parallel
+  It skips directory, review and social sites (LinkedIn, G2, Crunchbase, IMDb and so on) and keeps
+  any top-level domain (`.ai`, `.app`, `.co.uk`).
+- **Unresolved domain:** if no domain is found, jobs and SEO fail with a message asking for one, and
+  search and news run on the name alone.
+- **Parallel work:** competitors run in parallel. Within a competitor, the four sources also run in
+  parallel. A failed source marks only its own row.
 
-| Signal | Capability | Body |
-|---|---|---|
-| Google results | `web_research` | `{action: "search", query: name, limit: 10}` |
-| News | `web_research` | `{action: "news", query: name, limit: 10}` |
-| Job postings | `company_intelligence` | `{action: "jobs", domain, limit: 15}` |
-| SEO keywords | `seo_research` | `{action: "ranked_keywords", domain, limit: 10}` |
+### `POST /api/competitors`: suggest competitors
 
-The search and news calls need only a name. The jobs and SEO calls need a domain. If the user
-typed a bare name, the app waits for the search results and takes the competitor's domain from
-them, skipping sites such as LinkedIn and Wikipedia (`resolveDomain`). If no domain can be found,
-those two sources fail with a message asking for a domain.
+| When | Capability | Body | Budget |
+|---|---|---|---|
+| Your company was given as a domain | `company_intelligence` | `{action: "competitors", domain, limit: 10}` | 4.5 s |
+| Always | `web_research` | `{action: "search", query: "<company or idea> competitors alternatives", limit: 10}` | 4.5 s |
 
-### Results that aren't ready yet
+- `gpt-4o-mini` ranks and dedupes these candidates down to 5. It may not add companies that appear
+  in neither result.
+- A model-only list starts at the same moment, so the form fills right away. That list is also the
+  fallback when Glasser fails, times out or returns nothing.
+- Without `GLASSER_API_KEY`, this endpoint still answers from the model alone and says so. The
+  watch endpoint refuses to run without the key.
 
-If Glasser answers `202` or `result_status: "pending"`, the app polls the returned `result_url`
-every 2 s for up to 40 s. Polling is free; only the original request creates a paid run.
+## What each signal becomes
 
-### Normalizing and cost
+Each Glasser item is turned into `{title, url, meta, snippet}`:
 
-- Each result is mapped to `{title, url, meta, snippet}`.
-- `charge_usd` from each call is added up in micro-USD (exact integer math, no floats). The total
-  Glasser cost for the run is shown to the user.
+| Source | Glasser field used | `title` | `meta` |
+|---|---|---|---|
+| Search | `output.results` | Title | Google rank, date |
+| News | `output.items` | Headline | Outlet, date |
+| Jobs | `output.items` | Role | Location, seniority, categories, first seen |
+| SEO | `output.items` | Keyword | Rank, monthly searches, estimated visits |
 
-### Errors
+The memo prompt receives up to 8 signals per source, with snippets cut to 200 characters. Every
+"What changed" bullet must link a URL copied exactly from a signal.
 
-| Status | Message |
-|---|---|
-| 401 | Bad API key |
-| 402 | Glasser balance too low |
-| 429 | Rate limit hit |
-| other / `FAILED` / `result_status: error` | Glasser's error code and message |
+## Cost of a run
 
-If one source fails, only that source is marked as an error. The others still run. If every
-source comes back empty, no memo is written.
+- **Watch:** 4 to 5 Glasser calls per competitor (up to 15 for 3 competitors), plus 1 OpenAI call
+  for the memo and 1 small OpenAI call per bare-name lookup.
+- **Suggest:** 1 to 2 Glasser calls, plus up to 2 OpenAI calls.
 
-## Memo
+In the README's captured run, Glasser routed these calls to serper (search and news), predictleads
+(jobs) and dataforseo (SEO).
 
-- The signals (up to 8 per source, snippets cut to 200 characters) go to OpenAI as JSON.
-- The prompt says to use only those signals and to copy every cited URL exactly from them.
-- The memo streams back to the page as it is written.
+## Mismatch between the README and the code
 
-## Streaming to the page
-
-`POST /api/watch` returns NDJSON events, one per line, in this order:
-
-1. `start`
-2. `competitor`, when a domain is resolved
-3. `source`, with status `running` / `done` / `empty` / `error`
-4. `spend`
-5. `memo_start`
-6. `memo_delta`
-7. `memo_done` or `memo_error`
-8. `done`
-
-`GET /api/watch` reports whether each API key is configured.
-
-## Cost per run
-
-4 Glasser calls per competitor (up to 12) plus 1 OpenAI call.
+The README's architecture diagram and the paragraph under it say hiring and SEO wait for the main
+search results to find a domain. The current code (`resolveTarget` in `app/api/watch/route.ts`)
+instead finds the domain first, with its own search plus a model guess, and then runs all four
+sources.
